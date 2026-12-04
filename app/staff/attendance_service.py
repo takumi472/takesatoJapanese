@@ -139,6 +139,8 @@ EXCLUDED_ATTENDANCE_NAMES = {
 EXCLUDED_ASSIGNMENT_NAMES = (
     "大湯",
     "仙部",
+    "後藤",
+    "田辺",
 )
 
 # スタッフ1人あたりの最大担当生徒数（5人以上にならないように上限4名）
