@@ -88,10 +88,19 @@ def create_record():
 
     # フォーム表示用のデータ準備
     # 管理者なら全員を表示、そうでなければ自分だけを表示
+    from sqlalchemy.orm import joinedload
+    from app.staff.routes import _decrypt_staff_fields
+
     if is_admin:
-        staff_list = Staff.query.all()
+        staff_list = Staff.query.options(joinedload(Staff.user)).all()
     else:
-        staff_list = Staff.query.filter(Staff.user_id == current_user.id).all()
+        staff_list = (
+            Staff.query.options(joinedload(Staff.user))
+            .filter(Staff.user_id == current_user.id)
+            .all()
+        )
+    for st in staff_list:
+        _decrypt_staff_fields(st)
 
     # パフォーマンス改善提案:
     # 生徒数が非常に多い場合、全件取得は非効率になる可能性があります。

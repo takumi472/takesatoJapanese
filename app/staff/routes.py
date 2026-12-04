@@ -89,19 +89,59 @@ def _parse_date_or_none(date_str):
     return None
 
 
+def _is_encrypted_token(val) -> bool:
+    if not val:
+        return False
+    s = str(val).strip()
+    return s.startswith("gAAAAA") and len(s) >= 80
+
+
+def _safe_decrypt_field(val) -> str:
+    """多重暗号化にも対応して復号する。鍵不一致等で復号不能な暗号文のままなら空文字を返す。"""
+    if not val:
+        return ""
+    cur = str(val).strip()
+    for _ in range(3):
+        if not _is_encrypted_token(cur):
+            break
+        nxt = decrypt_value(cur)
+        if not nxt or nxt == cur:
+            break
+        cur = nxt.strip()
+    return "" if _is_encrypted_token(cur) else cur
+
+
 def _decrypt_staff_fields(staff):
-    """Staffモデルの暗号化フィールドを確実に復号するヘルパー"""
+    """Staffモデルの暗号化フィールドを確実に復号するヘルパー（復号不能時はUserの平文項目へフォールバック）"""
     if not staff:
         return staff
-    staff.last_name_kanji = decrypt_value(staff.last_name_kanji) or staff.last_name_kanji
-    staff.first_name_kanji = decrypt_value(staff.first_name_kanji) or staff.first_name_kanji
-    staff.last_name_kana = decrypt_value(staff.last_name_kana) or staff.last_name_kana
-    staff.first_name_kana = decrypt_value(staff.first_name_kana) or staff.first_name_kana
-    staff.email = decrypt_value(staff.email) or staff.email
-    staff.post_code = decrypt_value(staff.post_code) or staff.post_code
-    staff.address = decrypt_value(staff.address) or staff.address
-    staff.tel_main = decrypt_value(staff.tel_main) or staff.tel_main
-    staff.tel_sub = decrypt_value(staff.tel_sub) or staff.tel_sub
+
+    last_kanji = _safe_decrypt_field(staff.last_name_kanji)
+    first_kanji = _safe_decrypt_field(staff.first_name_kanji)
+
+    # 復号できなかった場合は users.name（平文）から姓・名へフォールバック
+    if not last_kanji and not first_kanji and getattr(staff, "user", None) and staff.user.name:
+        raw_user_name = _safe_decrypt_field(staff.user.name)
+        parts = raw_user_name.replace("　", " ").split(None, 1)
+        if len(parts) == 2:
+            last_kanji, first_kanji = parts[0], parts[1]
+        elif len(parts) == 1:
+            last_kanji, first_kanji = parts[0], ""
+
+    staff.last_name_kanji = last_kanji
+    staff.first_name_kanji = first_kanji
+    staff.last_name_kana = _safe_decrypt_field(staff.last_name_kana)
+    staff.first_name_kana = _safe_decrypt_field(staff.first_name_kana)
+
+    decrypted_email = _safe_decrypt_field(staff.email)
+    if not decrypted_email and getattr(staff, "user", None) and staff.user.username:
+        decrypted_email = staff.user.username
+    staff.email = decrypted_email
+
+    staff.post_code = _safe_decrypt_field(staff.post_code)
+    staff.address = _safe_decrypt_field(staff.address)
+    staff.tel_main = _safe_decrypt_field(staff.tel_main)
+    staff.tel_sub = _safe_decrypt_field(staff.tel_sub)
     return staff
 
 

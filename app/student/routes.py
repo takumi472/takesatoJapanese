@@ -119,6 +119,16 @@ def upload_face_photo_to_cloudinary(file):
         return None, f"画像アップロード中にエラーが発生しました: {str(e)}"
 
 
+def _get_decrypted_staff_list():
+    """Staff一覧をUserとあわせて取得し、復号不能時はusers.nameへフォールバックして返す。"""
+    from app.staff.routes import _decrypt_staff_fields
+
+    staff_list = Staff.query.options(joinedload(Staff.user)).all()
+    for st in staff_list:
+        _decrypt_staff_fields(st)
+    return staff_list
+
+
 @student_bp.route("/create", methods=["GET", "POST"])
 @login_required
 @roles_required("admin", "staff")
@@ -133,7 +143,7 @@ def create_student():
             flash(error_message, "danger")
             return render_template(
                 "student/create.html",
-                staff_list=Staff.query.all(),
+                staff_list=_get_decrypted_staff_list(),
                 region_data=get_region_data(),
                 mother_language_data=get_mother_language_data(),
                 google_maps_api_key=current_app.config.get("GOOGLE_MAPS_API_KEY"),
@@ -167,7 +177,7 @@ def create_student():
         except Exception as e:
             db.session.rollback()
             flash(f"エラーが発生しました: {str(e)}", "danger")
-    staff_list = Staff.query.all()
+    staff_list = _get_decrypted_staff_list()
 
     return render_template(
         "student/create.html",
@@ -267,7 +277,7 @@ def update_student(id):
                 return render_template(
                     "student/edit.html",
                     student=student,
-                    staff_list=Staff.query.all(),
+                    staff_list=_get_decrypted_staff_list(),
                     region_data=get_region_data(),
                     mother_language_data=get_mother_language_data(),
                     google_maps_api_key=current_app.config.get("GOOGLE_MAPS_API_KEY"),
@@ -285,7 +295,7 @@ def update_student(id):
     return render_template(
         "student/edit.html",
         student=student,
-        staff_list=Staff.query.all(),
+        staff_list=_get_decrypted_staff_list(),
         region_data=get_region_data(),
         mother_language_data=get_mother_language_data(),
         google_maps_api_key=current_app.config.get("GOOGLE_MAPS_API_KEY"),
@@ -382,25 +392,14 @@ def get_attendance_matrix(student_ids, dates):
     student_attendance = defaultdict(dict)
     attendance_counts = {d: 0 for d in dates}
 
-    for rec in records:
-        staff_name = "─"
-        if rec.writer_staff:
-            profile = rec.writer_staff.staff_profile
-            if profile and profile.last_name_kanji:
-                raw_name = profile.last_name_kanji
-                staff_name = decrypt_value(raw_name) or raw_name
-            elif rec.writer_staff.name:
-                raw_user_name = rec.writer_staff.name
-                staff_name = decrypt_value(raw_user_name) or raw_user_name
+    from app.staff.attendance_service import get_staff_display_name
 
-        if staff_name and staff_name != "─":
-            # 二重暗号化や文字列に残るトークンも確実に復号
-            staff_name = decrypt_value(staff_name) or staff_name
-            # 姓（苗字）を取得（半角・全角スペース両対応）
-            if " " in staff_name:
-                staff_name = staff_name.split()[0]
-            elif "　" in staff_name:
-                staff_name = staff_name.split("　")[0]
+    for rec in records:
+        staff_name = (
+            get_staff_display_name(rec.writer_staff, surname_only=True)
+            if rec.writer_staff
+            else "─"
+        )
 
         student_attendance[rec.student_id][rec.lesson_date] = staff_name
         attendance_counts[rec.lesson_date] = (
