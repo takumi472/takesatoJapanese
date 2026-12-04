@@ -1,4 +1,6 @@
 import os
+import re
+import unicodedata
 from datetime import datetime
 
 from flask import (
@@ -18,16 +20,37 @@ from app import db
 from app.models import Meeting, Attachment
 from app.line_messaging import announce_new_meeting, is_line_configured
 from werkzeug.exceptions import RequestEntityTooLarge
-from werkzeug.utils import secure_filename
 
 # ブループリントの定義
 meeting_bp = Blueprint("meeting", __name__, url_prefix="/meeting")
 
 PDF_EXTENSION = ".pdf"
+MAX_FILENAME_LENGTH = 255
 
 # Get folder prefix from environment to support multiple sites easily
 # Example: 'takesato' or 'school_b'
 FOLDER_PREFIX = os.environ.get("CLOUDINARY_FOLDER_PREFIX", "general")
+
+
+def _sanitize_display_filename(raw_filename: str) -> str:
+    """
+    日本語を含む元のファイル名を保持しつつ、パストラバーサルや制御文字を除去する。
+    macOSのNFD（濁点分離）もNFCに正規化する。
+    """
+    # Windows/POSIX両方のパス区切りを除去してファイル名部分のみ取得
+    name = raw_filename.replace("\\", "/").split("/")[-1]
+    # Unicode正規化 (NFC) ＆ 制御文字除去
+    name = unicodedata.normalize("NFC", name)
+    name = re.sub(r"[\x00-\x1f\x7f]", "", name).strip()
+
+    if not name or name in (".", ".."):
+        return f"document_{datetime.now().strftime('%Y%m%d%H%M%S')}.pdf"
+
+    if len(name) > MAX_FILENAME_LENGTH:
+        root, ext = os.path.splitext(name)
+        name = root[: MAX_FILENAME_LENGTH - len(ext)] + ext
+
+    return name
 
 
 @meeting_bp.route("/")
@@ -68,12 +91,8 @@ def create_meeting():
                     and file.filename
                     and file.filename.lower().endswith(PDF_EXTENSION)
                 ):
-                    # ファイル名の安全なサニタイズ (パストラバーサル・XSS対策)
-                    safe_name = (
-                        secure_filename(file.filename)
-                        or f"document_{datetime.now().strftime('%Y%m%d%H%M%S')}.pdf"
-                    )
-                    original_name = safe_name
+                    # 日本語を含む元のファイル名を維持しつつ安全にサニタイズ
+                    original_name = _sanitize_display_filename(file.filename)
 
                     # Cloudinaryにファイルをアップロード
                     # folderパラメータでCloudinary上のフォルダを指定できます
@@ -211,11 +230,8 @@ def edit_meeting(id):
                     and file.filename
                     and file.filename.lower().endswith(PDF_EXTENSION)
                 ):
-                    safe_name = (
-                        secure_filename(file.filename)
-                        or f"document_{datetime.now().strftime('%Y%m%d%H%M%S')}.pdf"
-                    )
-                    original_name = safe_name
+                    # 日本語を含む元のファイル名を維持しつつ安全にサニタイズ
+                    original_name = _sanitize_display_filename(file.filename)
                     upload_result = cloudinary.uploader.upload(
                         file,
                         folder=f"{FOLDER_PREFIX}/meeting_attachments",

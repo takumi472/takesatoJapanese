@@ -1,16 +1,67 @@
 import base64
+from datetime import datetime
 import hashlib
 import hmac
 import os
+from urllib.parse import parse_qs
 import requests
 from flask import Blueprint, current_app, jsonify, request
 
 LINE_PUSH_API_URL = "https://api.line.me/v2/bot/message/push"
 LINE_BROADCAST_API_URL = "https://api.line.me/v2/bot/message/broadcast"
 LINE_REPLY_API_URL = "https://api.line.me/v2/bot/message/reply"
+LINE_WEBHOOK_ENDPOINT_API_URL = "https://api.line.me/v2/bot/channel/webhook/endpoint"
 LINE_MAX_TEXT_LENGTH = 5000
 
 line_bp = Blueprint("line", __name__, url_prefix="/line")
+
+
+def get_configured_webhook_url() -> str | None:
+    """
+    環境変数から LINE Webhook URL を決定する。
+    1. LINE_WEBHOOK_URL が明示設定されていればそれを使用
+    2. 未設定なら APP_BASE_URL + '/line/webhook' を使用（https:// のみ）
+    """
+    explicit = (os.environ.get("LINE_WEBHOOK_URL") or "").strip()
+    if explicit:
+        return explicit
+    base_url = (os.environ.get("APP_BASE_URL") or "").strip().rstrip("/")
+    if base_url.startswith("https://"):
+        return f"{base_url}/line/webhook"
+    return None
+
+
+def sync_line_webhook_url() -> tuple[bool, str]:
+    """
+    環境変数（LINE_WEBHOOK_URL または APP_BASE_URL）で指定されたURLを
+    LINE Messaging API 経由で Webhook URL として自動反映する。
+    """
+    access_token = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN")
+    webhook_url = get_configured_webhook_url()
+
+    if not access_token or not webhook_url:
+        return False, "not_configured"
+
+    try:
+        resp = requests.put(
+            LINE_WEBHOOK_ENDPOINT_API_URL,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {access_token}",
+            },
+            json={"endpoint": webhook_url},
+            timeout=10,
+        )
+        if resp.status_code == 200:
+            current_app.logger.info(f"Synced LINE Webhook URL to: {webhook_url}")
+            return True, webhook_url
+        err = f"LINE Webhook sync failed ({resp.status_code}): {resp.text}"
+        current_app.logger.warning(err)
+        return False, err
+    except requests.RequestException as e:
+        err = f"LINE Webhook sync request failed: {e}"
+        current_app.logger.warning(err)
+        return False, err
 
 
 def is_line_configured() -> bool:
@@ -156,6 +207,9 @@ def build_meeting_announcement_text(
     attachment_count = len(meeting.attachments) if meeting.attachments else 0
     if attachment_count > 0:
         lines.append(f"■ 添付資料: {attachment_count}件")
+        for att in meeting.attachments:
+            if getattr(att, "original_name", None):
+                lines.append(f"  ・{att.original_name}")
 
     content_clean = (meeting.content or "").strip()
     if content_clean:
@@ -185,6 +239,186 @@ def announce_new_meeting(
     return send_line_group_message(message)
 
 
+def send_line_group_messages(messages: list[dict]) -> tuple[bool, str]:
+    """LINE Messaging API (Push Message) で任意のメッセージ配列をLINEグループへ送信する。"""
+    access_token = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN")
+    group_id = os.environ.get("LINE_GROUP_ID")
+
+    if not access_token or not group_id:
+        current_app.logger.warning(
+            "LINE group notification skipped: LINE_CHANNEL_ACCESS_TOKEN or LINE_GROUP_ID is not set."
+        )
+        return False, "not_configured"
+
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {access_token}",
+    }
+    payload = {
+        "to": group_id,
+        "messages": messages,
+    }
+
+    try:
+        resp = requests.post(
+            LINE_PUSH_API_URL,
+            headers=headers,
+            json=payload,
+            timeout=10,
+        )
+        if resp.status_code == 200:
+            current_app.logger.info("Successfully sent LINE group notification.")
+            return True, "sent"
+
+        error_msg = f"LINE API returned {resp.status_code}: {resp.text}"
+        current_app.logger.error(error_msg)
+        return False, error_msg
+    except requests.RequestException as e:
+        error_msg = f"LINE API request failed: {e}"
+        current_app.logger.error(error_msg, exc_info=True)
+        return False, error_msg
+
+
+def get_line_group_member_display_name(group_id: str, user_id: str) -> str | None:
+    """LINEグループメンバーのプロフィールから表示名を取得する。"""
+    access_token = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN")
+    if not access_token or not group_id or not user_id:
+        return None
+    url = f"https://api.line.me/v2/bot/group/{group_id}/member/{user_id}"
+    try:
+        resp = requests.get(
+            url,
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=5,
+        )
+        if resp.status_code == 200:
+            return resp.json().get("displayName")
+    except requests.RequestException as e:
+        current_app.logger.warning(f"Failed to fetch LINE group member profile: {e}")
+    return None
+
+
+def send_attendance_check_to_line_group(target_date) -> tuple[bool, str]:
+    """指定日曜日のスタッフ出欠確認（出席・欠席ボタン付きFlex Message）をLINEグループへ送信する。"""
+    date_label = target_date.strftime("%Y年%m月%d日（日）")
+    date_iso = target_date.strftime("%Y-%m-%d")
+
+    flex_message = {
+        "type": "flex",
+        "altText": f"【出欠確認】{date_label} のスタッフ出欠をお知らせください",
+        "contents": {
+            "type": "bubble",
+            "header": {
+                "type": "box",
+                "layout": "vertical",
+                "backgroundColor": "#673ab7",
+                "contents": [
+                    {
+                        "type": "text",
+                        "text": "📅 スタッフ出欠確認",
+                        "color": "#ffffff",
+                        "weight": "bold",
+                        "size": "md",
+                    }
+                ],
+            },
+            "body": {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "sm",
+                "contents": [
+                    {
+                        "type": "text",
+                        "text": date_label,
+                        "weight": "bold",
+                        "size": "lg",
+                        "color": "#333333",
+                    },
+                    {
+                        "type": "text",
+                        "text": "下のボタンで出欠を回答してください。（グループ内で「出席」「欠席」と返信しても自動集計されます）",
+                        "wrap": True,
+                        "size": "sm",
+                        "color": "#555555",
+                    },
+                ],
+            },
+            "footer": {
+                "type": "box",
+                "layout": "horizontal",
+                "spacing": "sm",
+                "contents": [
+                    {
+                        "type": "button",
+                        "style": "primary",
+                        "color": "#198754",
+                        "action": {
+                            "type": "postback",
+                            "label": "出席",
+                            "data": f"attendance=present&date={date_iso}",
+                            "displayText": f"{target_date.month}/{target_date.day} 出席します",
+                        },
+                    },
+                    {
+                        "type": "button",
+                        "style": "primary",
+                        "color": "#dc3545",
+                        "action": {
+                            "type": "postback",
+                            "label": "欠席",
+                            "data": f"attendance=absent&date={date_iso}",
+                            "displayText": f"{target_date.month}/{target_date.day} 欠席します",
+                        },
+                    },
+                ],
+            },
+        },
+    }
+    return send_line_group_messages([flex_message])
+
+
+def send_assignment_summary_to_line_group(target_date, data: dict) -> tuple[bool, str]:
+    """スタッフ出欠と生徒担当割当（欠席時の自動再割当含む）をLINEグループへ共有する。"""
+    date_label = target_date.strftime("%Y年%m月%d日（日）")
+    summary = data["summary"]
+    lines = [
+        f"📋 {date_label} 担当割当のお知らせ",
+        f"出席スタッフ: {summary['present_count']}名 / 欠席: {summary['absent_count']}名",
+    ]
+
+    reassigned = [a for a in data["assignments"] if a["reassigned"]]
+    if reassigned:
+        lines.extend(["", "【欠席に伴う担当変更（過去担当優先）】"])
+        for a in reassigned:
+            lines.append(
+                f"・{a['student'].name_kana} → {a['assigned_staff_name']}（前回: {a['last_staff_name']} 欠席）"
+            )
+
+    unassigned = [
+        a
+        for a in data["assignments"]
+        if a["last_staff_status"] == "absent" and not a["assigned_staff_id"]
+    ]
+    if unassigned:
+        lines.extend(["", "【要確認（割当先未定）】"])
+        for a in unassigned:
+            lines.append(
+                f"・{a['student'].name_kana}（前回: {a['last_staff_name']} 欠席）"
+            )
+
+    normal = [
+        a
+        for a in data["assignments"]
+        if not a["reassigned"] and a["assigned_staff_id"]
+    ]
+    if normal:
+        lines.extend(["", "【通常担当】"])
+        for a in normal:
+            lines.append(f"・{a['student'].name_kana} → {a['assigned_staff_name']}")
+
+    return send_line_group_message("\n".join(lines))
+
+
 def _verify_line_signature(body: bytes, signature: str, channel_secret: str) -> bool:
     """LINE Webhookの X-Line-Signature を検証する。"""
     digest = hmac.new(
@@ -200,7 +434,9 @@ def _verify_line_signature(body: bytes, signature: str, channel_secret: str) -> 
 def line_webhook():
     """
     LINE Messaging API Webhook エンドポイント。
-    BotをLINEグループに招待した際に groupId をサーバーログへ出力する用途にも利用できます。
+    1. グループイベントの groupId をログ出力
+    2. LINEグループ内のテキストメッセージ（「出席」「欠席」「休み」等）や
+       出欠確認ボタン（postback）からスタッフ出欠を自動収集
     """
     channel_secret = os.environ.get("LINE_CHANNEL_SECRET")
     raw_body = request.get_data()
@@ -211,15 +447,191 @@ def line_webhook():
             current_app.logger.warning("LINE webhook rejected: invalid X-Line-Signature")
             return jsonify({"status": "error", "message": "Invalid signature"}), 403
 
+    from app.staff.attendance_service import (
+        find_staff_by_line_identity,
+        get_sunday_of_week,
+        parse_attendance_from_text,
+        upsert_staff_attendance,
+    )
+
+    configured_group_id = os.environ.get("LINE_GROUP_ID")
     payload = request.get_json(silent=True) or {}
     events = payload.get("events", [])
     for event in events:
         event_type = event.get("type")
         source = event.get("source", {})
         group_id = source.get("groupId")
+        user_id = source.get("userId")
+
         if group_id:
             msg = f"LINE Webhook event='{event_type}' received from groupId={group_id}"
             current_app.logger.warning(msg)
             print(msg, flush=True)
 
+        # 設定済みのグループIDがある場合は、そのグループからのイベントのみ出欠収集対象にする
+        if configured_group_id and group_id and group_id != configured_group_id:
+            continue
+
+        status = None
+        target_sunday = None
+        att_source = None
+        raw_text = None
+
+        if event_type == "message" and event.get("message", {}).get("type") == "text":
+            raw_text = event["message"].get("text", "")
+            status, target_sunday = parse_attendance_from_text(raw_text)
+            att_source = "line_message"
+        elif event_type == "postback":
+            pb_data = parse_qs(event.get("postback", {}).get("data", ""))
+            pb_status = (pb_data.get("attendance") or [None])[0]
+            pb_date_str = (pb_data.get("date") or [None])[0]
+            if pb_status in ("present", "absent"):
+                status = pb_status
+                att_source = "line_postback"
+                raw_text = f"ボタン回答: {'出席' if status == 'present' else '欠席'}"
+                if pb_date_str:
+                    try:
+                        target_sunday = get_sunday_of_week(
+                            datetime.strptime(pb_date_str, "%Y-%m-%d").date()
+                        )
+                    except ValueError:
+                        target_sunday = get_sunday_of_week(datetime.now().date())
+                else:
+                    target_sunday = get_sunday_of_week(datetime.now().date())
+
+        if status and target_sunday and user_id:
+            from app import db
+            from app.models import LineAttendanceLog
+
+            display_name = (
+                get_line_group_member_display_name(group_id, user_id)
+                if group_id
+                else None
+            )
+            staff_user = find_staff_by_line_identity(
+                line_user_id=user_id, display_name=display_name
+            )
+
+            log_entry = LineAttendanceLog(
+                line_user_id=user_id,
+                group_id=group_id,
+                display_name=display_name,
+                lesson_date=target_sunday,
+                status=status,
+                source=att_source or "line_message",
+                raw_message=raw_text,
+                matched_staff_id=staff_user.id if staff_user else None,
+                synced=bool(staff_user),
+            )
+            db.session.add(log_entry)
+
+            if staff_user:
+                upsert_staff_attendance(
+                    staff_id=staff_user.id,
+                    lesson_date=target_sunday,
+                    status=status,
+                    source=att_source or "line_message",
+                    raw_message=raw_text,
+                )
+                current_app.logger.info(
+                    f"Recorded LINE attendance: staff_id={staff_user.id}, date={target_sunday}, status={status}"
+                )
+            else:
+                db.session.commit()
+                current_app.logger.warning(
+                    f"LINE attendance buffered (unlinked userId={user_id}, displayName={display_name})"
+                )
+
     return jsonify({"status": "ok"}), 200
+
+
+def _verify_cron_request() -> bool:
+    """
+    Cloud Scheduler 等の定期実行リクエストを CRON_SECRET で認証する。
+    Authorization: Bearer <CRON_SECRET> または X-Cron-Secret ヘッダーを受け付ける。
+    """
+    expected = (os.environ.get("CRON_SECRET") or "").strip()
+    if not expected:
+        current_app.logger.warning("Cron endpoint called but CRON_SECRET is not set.")
+        return False
+
+    auth_header = request.headers.get("Authorization", "")
+    token = ""
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+    else:
+        token = request.headers.get("X-Cron-Secret", "").strip()
+
+    return bool(token) and hmac.compare_digest(expected, token)
+
+
+@line_bp.route("/cron/sync-attendance", methods=["POST"])
+def cron_sync_attendance():
+    """
+    定期実行用: 未紐付けのLINE出欠ログを再照合して staff_attendances へ同期する。
+    """
+    if not _verify_cron_request():
+        return jsonify({"status": "error", "message": "Unauthorized"}), 401
+
+    from app.staff.attendance_service import sync_unmatched_line_attendance
+
+    result = sync_unmatched_line_attendance()
+    return jsonify({"status": "ok", "result": result}), 200
+
+
+@line_bp.route("/cron/send-attendance-check", methods=["POST"])
+def cron_send_attendance_check():
+    """
+    定期実行用: 次の日曜日のスタッフ出欠確認（出席・欠席ボタン）をLINEグループへ自動送信する。
+    """
+    if not _verify_cron_request():
+        return jsonify({"status": "error", "message": "Unauthorized"}), 401
+
+    from app.staff.attendance_service import get_sunday_of_week
+
+    target_sunday = get_sunday_of_week(datetime.now().date())
+    ok, status = send_attendance_check_to_line_group(target_sunday)
+    code = 200 if ok else 500
+    return (
+        jsonify(
+            {
+                "status": "ok" if ok else "error",
+                "target_date": target_sunday.strftime("%Y-%m-%d"),
+                "detail": status,
+            }
+        ),
+        code,
+    )
+
+
+@line_bp.route("/cron/share-assignments", methods=["POST"])
+def cron_share_assignments():
+    """
+    定期実行用: 未同期LINE出欠を同期したうえで、次の日曜日の自動担当割当結果をLINEグループへ送信する。
+    """
+    if not _verify_cron_request():
+        return jsonify({"status": "error", "message": "Unauthorized"}), 401
+
+    from app.staff.attendance_service import (
+        build_staff_attendance_and_assignments,
+        get_sunday_of_week,
+        sync_unmatched_line_attendance,
+    )
+
+    target_sunday = get_sunday_of_week(datetime.now().date())
+    sync_result = sync_unmatched_line_attendance(target_sunday)
+    data = build_staff_attendance_and_assignments(target_sunday)
+    ok, status = send_assignment_summary_to_line_group(target_sunday, data)
+    code = 200 if ok else 500
+    return (
+        jsonify(
+            {
+                "status": "ok" if ok else "error",
+                "target_date": target_sunday.strftime("%Y-%m-%d"),
+                "sync_result": sync_result,
+                "reassigned_count": data["summary"]["reassigned_count"],
+                "detail": status,
+            }
+        ),
+        code,
+    )

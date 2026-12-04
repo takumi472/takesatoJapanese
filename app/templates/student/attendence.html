@@ -112,6 +112,9 @@
             <button type="button" class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1 shadow-sm text-nowrap" onclick="saveStudentOrder(true)" title="現在の並び順をデータベースに保存します">
                 <i class="bi bi-floppy"></i> 順番を保存
             </button>
+            <a href="{{ url_for('staff.staff_attendance', date=target_date.strftime('%Y-%m-%d')) }}" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1 shadow-sm text-nowrap" title="スタッフ出欠と自動担当割当へ">
+                <i class="bi bi-person-check-fill"></i> スタッフ出欠・割当
+            </a>
             <button type="button" class="btn btn-sm btn-success d-inline-flex align-items-center gap-1 shadow-sm text-nowrap" onclick="goToPdfPreview()">
                 <i class="bi bi-file-earmark-pdf-fill"></i> PDF出力 / 最終確認
             </button>

@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ target_date.year }}年{{ target_date.month }}月 スタッフ出欠・自動担当割当 - 武里日本語教室</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/icon-192.png') }}?v=1">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
+    <style>
+        body {
+            background-color: #f0ebf8;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+        }
+        .main-container {
+            max-width: 1200px;
+            margin: 24px auto 60px auto;
+            padding: 0 15px;
+        }
+        .page-header {
+            background-color: #fff;
+            border-top: 8px solid #673ab7;
+            border-radius: 8px;
+            padding: 24px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .section-card {
+            background-color: #fff;
+            border-radius: 8px;
+            padding: 20px 24px;
+            margin-bottom: 24px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .stat-card {
+            background: #fff;
+            border-radius: 8px;
+            padding: 14px 12px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+            text-align: center;
+            height: 100%;
+        }
+        .stat-value {
+            font-size: 1.65rem;
+            font-weight: 700;
+            line-height: 1.2;
+        }
+        .stat-label {
+            font-size: 0.82rem;
+            color: #6c757d;
+            margin-top: 2px;
+        }
+        .sticky-name-col {
+            position: sticky;
+            left: 0;
+            background-color: #ffffff;
+            z-index: 2;
+            box-shadow: 2px 0 4px rgba(0,0,0,0.04);
+        }
+        thead .sticky-name-col {
+            background-color: #f8f9fa;
+            z-index: 3;
+        }
+        tfoot .sticky-name-col {
+            background-color: #e0f2fe !important;
+            z-index: 3;
+        }
+        .active-sunday-col {
+            background-color: #f3eeff !important;
+        }
+        .active-sunday-header {
+            background-color: #673ab7 !important;
+            color: #ffffff !important;
+        }
+        .active-sunday-header a {
+            color: #ffffff !important;
+        }
+        .sunday-header-link {
+            text-decoration: none;
+            color: inherit;
+            display: block;
+        }
+        .sunday-header-link:hover {
+            text-decoration: underline;
+        }
+        .att-btn-group {
+            display: inline-flex;
+            gap: 4px;
+            flex-wrap: nowrap;
+            justify-content: center;
+        }
+        .att-btn-group .btn {
+            padding: 4px 8px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            border-radius: 6px !important;
+            line-height: 1.3;
+            white-space: nowrap;
+        }
+        .att-btn-group .btn-outline-success,
+        .att-btn-group .btn-outline-danger,
+        .att-btn-group .btn-outline-secondary {
+            background-color: #ffffff;
+        }
+        .reassigned-row {
+            background-color: #fff8e1 !important;
+        }
+        .unassigned-row {
+            background-color: #fdecea !important;
+        }
+        .past-staff-pill {
+            display: inline-block;
+            font-size: 0.78rem;
+            padding: 2px 8px;
+            border-radius: 999px;
+            margin: 2px 3px 2px 0;
+            border: 1px solid #dee2e6;
+            background: #f8f9fa;
+        }
+        .past-staff-pill.is-present {
+            background: #e8f5e9;
+            border-color: #a5d6a7;
+            color: #1b5e20;
+        }
+        .past-staff-pill.is-absent {
+            background: #ffebee;
+            border-color: #ef9a9a;
+            color: #b71c1c;
+            text-decoration: line-through;
+        }
+        .summary-row td {
+            background-color: #e0f2fe !important;
+            font-weight: 600;
+            font-size: 0.85rem;
+        }
+
+        /* モバイル専用カードスタイル */
+        .mobile-sunday-strip {
+            display: flex;
+            gap: 8px;
+            overflow-x: auto;
+            padding-bottom: 6px;
+            -webkit-overflow-scrolling: touch;
+        }
+        .mobile-sunday-chip {
+            flex: 0 0 auto;
+            min-width: 108px;
+            border: 1px solid #dee2e6;
+            border-radius: 8px;
+            padding: 8px 10px;
+            text-align: center;
+            text-decoration: none;
+            color: #333;
+            background: #f8f9fa;
+        }
+        .mobile-sunday-chip.active {
+            background: #673ab7;
+            border-color: #673ab7;
+            color: #fff;
+        }
+        .mobile-sunday-chip.active .chip-counts {
+            color: #ede7f6 !important;
+        }
+        .mobile-staff-card {
+            border: 1px solid #e9ecef;
+            border-radius: 8px;
+            padding: 12px 14px;
+            margin-bottom: 12px;
+            background: #fff;
+        }
+        .mobile-date-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 7px 8px;
+            border-radius: 6px;
+            border-bottom: 1px solid #f1f3f5;
+        }
+        .mobile-date-row:last-child {
+            border-bottom: none;
+        }
+        .mobile-date-row.is-active-day {
+            background-color: #f3eeff;
+        }
+        .mobile-att-btns {
+            display: inline-flex;
+            gap: 5px;
+        }
+        .mobile-att-btns .btn {
+            padding: 6px 10px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            border-radius: 6px !important;
+            white-space: nowrap;
+        }
+        .mobile-att-btns .btn-outline-success,
+        .mobile-att-btns .btn-outline-danger,
+        .mobile-att-btns .btn-outline-secondary {
+            background-color: #ffffff;
+        }
+        .mobile-student-card {
+            border: 1px solid #e9ecef;
+            border-left: 4px solid #673ab7;
+            border-radius: 8px;
+            padding: 14px;
+            margin-bottom: 12px;
+            background: #fff;
+        }
+        .mobile-student-card.is-reassigned {
+            border-left-color: #ffc107;
+            background: #fffdf4;
+        }
+        .mobile-student-card.is-unassigned {
+            border-left-color: #dc3545;
+            background: #fff8f8;
+        }
+
+        @media (max-width: 767.98px) {
+            .main-container {
+                margin: 10px auto 36px auto;
+                padding: 0 10px;
+            }
+            .page-header, .section-card {
+                padding: 14px 12px;
+                border-radius: 8px;
+                margin-bottom: 14px;
+            }
+            .page-header h1 {
+                font-size: 1.12rem;
+            }
+            .stat-value {
+                font-size: 1.45rem;
+            }
+            .stat-label {
+                font-size: 0.76rem;
+            }
+            input, select {
+                font-size: 16px !important;
+            }
+            .month-nav-wrap {
+                width: 100%;
+            }
+            .month-nav-inner {
+                width: 100%;
+                display: flex;
+                gap: 6px;
+                align-items: center;
+            }
+            .month-nav-inner form {
+                flex: 1 1 auto;
+            }
+            .line-action-btns {
+                width: 100%;
+            }
+            .line-action-btns form,
+            .line-action-btns button {
+                width: 100%;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div class="main-container">
+    <!-- ヘッダー（月選択） -->
+    <div class="page-header d-flex justify-content-between align-items-center flex-wrap gap-3">
+        <div>
+            <div class="d-flex align-items-center gap-2">
+                <a href="{{ url_for('auth.dashboard') }}" class="btn btn-outline-secondary btn-sm flex-shrink-0" title="ダッシュボードへ">
+                    <i class="bi bi-house-door-fill"></i>
+                </a>
+                <h1 class="h4 mb-0 fw-bold">{{ target_date.year }}年{{ target_date.month }}月 スタッフ出欠一覧</h1>
+            </div>
+            <div class="mt-1 small text-muted">
+                全{{ month_sundays | length }}回の日曜日 ｜ 選択中: <strong>{{ target_date.strftime('%Y年%m月%d日') }}（日）</strong>
+            </div>
+        </div>
+
+        <div class="month-nav-wrap d-flex align-items-center gap-2 flex-wrap">
+            <a href="{{ url_for('staff.student_assignments', date=target_date.strftime('%Y-%m-%d')) }}" class="btn btn-sm btn-primary text-nowrap">
+                <i class="bi bi-arrow-left-right me-1"></i> 生徒自動割ふりへ
+            </a>
+            <div class="month-nav-inner d-flex align-items-center gap-1">
+                <a href="{{ url_for('staff.staff_attendance', month=prev_month) }}" class="btn btn-sm btn-outline-secondary text-nowrap">
+                    <i class="bi bi-chevron-left"></i> 前月
+                </a>
+                <form method="GET" action="{{ url_for('staff.staff_attendance') }}" class="d-flex align-items-center gap-1 mb-0">
+                    <input type="month" name="month" class="form-control form-control-sm" value="{{ current_month }}">
+                    <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap">表示</button>
+                </form>
+                <a href="{{ url_for('staff.staff_attendance', month=next_month) }}" class="btn btn-sm btn-outline-secondary text-nowrap">
+                    翌月 <i class="bi bi-chevron-right"></i>
+                </a>
+            </div>
+        </div>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }} alert-dismissible fade show shadow-sm" role="alert">
+                    {{ message }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <!-- サマリーカード（選択中の日曜日） -->
+    <div class="row g-2 g-md-3 mb-3 mb-md-4">
+        <div class="col-6 col-md-3">
+            <div class="stat-card border-start border-4 border-success">
+                <div class="stat-value text-success">{{ summary.present_count }}</div>
+                <div class="stat-label">{{ target_date.month }}/{{ target_date.day }} 出席</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="stat-card border-start border-4 border-danger">
+                <div class="stat-value text-danger">{{ summary.absent_count }}</div>
+                <div class="stat-label">{{ target_date.month }}/{{ target_date.day }} 欠席</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="stat-card border-start border-4 border-secondary">
+                <div class="stat-value text-secondary">{{ summary.unknown_count }}</div>
+                <div class="stat-label">{{ target_date.month }}/{{ target_date.day }} 未回答</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="stat-card border-start border-4 border-warning">
+                <div class="stat-value text-warning">{{ summary.reassigned_count }}</div>
+                <div class="stat-label">自動再割当</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- LINE連携アクションバー（管理者のみ） -->
+    {% if current_user.role == 'admin' %}
+    <div class="section-card d-flex justify-content-between align-items-center flex-wrap gap-2 py-3">
+        <div class="small text-muted">
+            <i class="bi bi-chat-dots-fill text-success me-1"></i>
+            <strong>LINEグループ連携（{{ target_date.month }}/{{ target_date.day }}）:</strong>
+            出欠確認の送信や割当結果の共有ができます。
+            {% if not line_configured %}
+                <span class="badge bg-warning text-dark ms-1">LINE未設定</span>
+            {% endif %}
+        </div>
+        <div class="line-action-btns d-flex flex-column flex-md-row gap-2">
+            <form method="POST" action="{{ url_for('staff.send_line_attendance_check') }}" class="mb-0">
+                <input type="hidden" name="date" value="{{ target_date.strftime('%Y-%m-%d') }}">
+                <button type="submit" class="btn btn-sm btn-success" {% if not line_configured %}disabled{% endif %}>
+                    <i class="bi bi-send-fill me-1"></i> {{ target_date.month }}/{{ target_date.day }} の出欠確認をLINE送信
+                </button>
+            </form>
+            <form method="POST" action="{{ url_for('staff.sync_line_attendance') }}" class="mb-0">
+                <input type="hidden" name="date" value="{{ target_date.strftime('%Y-%m-%d') }}">
+                <button type="submit" class="btn btn-sm btn-outline-secondary">
+                    <i class="bi bi-arrow-repeat me-1"></i> LINE同期{% if unsynced_line_count %} <span class="badge bg-warning text-dark ms-1">{{ unsynced_line_count }}</span>{% endif %}
+                </button>
+            </form>
+            <a href="{{ url_for('staff.student_assignments', date=target_date.strftime('%Y-%m-%d')) }}" class="btn btn-sm btn-outline-primary">
+                <i class="bi bi-arrow-left-right me-1"></i> {{ target_date.month }}/{{ target_date.day }} の生徒自動割ふりを見る
+            </a>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- セクション1: 1ヶ月分 スタッフ出欠一覧 -->
+    <div class="section-card">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <div>
+                <h2 class="h5 mb-0 fw-bold">
+                    <i class="bi bi-calendar3 text-primary me-1"></i> {{ target_date.year }}年{{ target_date.month }}月 スタッフ出欠一覧（{{ summary.total_staff }}名）
+                </h2>
+                <div class="small text-muted mt-1">
+                    日付ヘッダーをクリックすると選択日が切り替わります（各マスの「出席」「欠席」ボタンで直接変更できます）
+                </div>
+            </div>
+        </div>
+
+        <!-- デスクトップ表示: 1ヶ月マトリクス表 -->
+        <div class="d-none d-md-block table-responsive">
+            <table class="table table-bordered table-hover align-middle mb-0 text-center">
+                <thead class="table-light">
+                    <tr>
+                        <th class="text-start sticky-name-col" style="min-width: 160px;">スタッフ名</th>
+                        {% for d in month_sundays %}
+                        <th class="{% if d == target_date %}active-sunday-header{% endif %}" style="min-width: 130px;">
+                            <a href="{{ url_for('staff.staff_attendance', date=d.strftime('%Y-%m-%d')) }}" class="sunday-header-link">
+                                {{ d.month }}月{{ d.day }}日（日）
+                                {% if d == target_date %}
+                                    <div style="font-size: 0.7rem; font-weight: 400;">▼ 割当表示中</div>
+                                {% endif %}
+                            </a>
+                        </th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for st in staff_attendance_list %}
+                    <tr>
+                        <td class="text-start fw-semibold sticky-name-col">
+                            {{ st.name }}
+                            {% if not st.has_line_id %}
+                            <span class="badge bg-light text-muted border fw-normal ms-1" style="font-size: 0.68rem;" title="LINE未連携（グループ表示名で自動照合されます）">LINE未連携</span>
+                            {% endif %}
+                        </td>
+                        {% for d in month_sundays %}
+                        {% set cell = st.by_date[d] %}
+                        <td class="{% if d == target_date %}active-sunday-col{% endif %}">
+                            {% if current_user.role == 'admin' or current_user.id == st.staff_id %}
+                            <div class="att-btn-group" role="group">
+                                <form method="POST" action="{{ url_for('staff.update_staff_attendance') }}" class="d-inline">
+                                    <input type="hidden" name="date" value="{{ d.strftime('%Y-%m-%d') }}">
+                                    <input type="hidden" name="return_date" value="{{ target_date.strftime('%Y-%m-%d') }}">
+                                    <input type="hidden" name="staff_id" value="{{ st.staff_id }}">
+                                    <input type="hidden" name="status" value="present">
+                                    <button type="submit" class="btn {{ 'btn-success shadow-sm' if cell.status == 'present' else 'btn-outline-success' }}">出席</button>
+                                </form>
+                                <form method="POST" action="{{ url_for('staff.update_staff_attendance') }}" class="d-inline">
+                                    <input type="hidden" name="date" value="{{ d.strftime('%Y-%m-%d') }}">
+                                    <input type="hidden" name="return_date" value="{{ target_date.strftime('%Y-%m-%d') }}">
+                                    <input type="hidden" name="staff_id" value="{{ st.staff_id }}">
+                                    <input type="hidden" name="status" value="absent">
+                                    <button type="submit" class="btn {{ 'btn-danger shadow-sm' if cell.status == 'absent' else 'btn-outline-danger' }}">欠席</button>
+                                </form>
+                            </div>
+                            {% else %}
+                                {% if cell.status == 'present' %}
+                                    <span class="badge bg-success">出席</span>
+                                {% elif cell.status == 'absent' %}
+                                    <span class="badge bg-danger">欠席</span>
+                                {% else %}
+                                    <span class="badge bg-secondary-subtle text-secondary border">未回答</span>
+                                {% endif %}
+                            {% endif %}
+                            {% if cell.source in ('line_message', 'line_postback') %}
+                            <div class="mt-1" style="font-size: 0.7rem;">
+                                <span class="text-success" title="{{ cell.raw_message or 'LINE回答' }}">
+                                    <i class="bi bi-chat-dots-fill"></i> LINE回答
+                                </span>
+                            </div>
+                            {% endif %}
+                        </td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot>
+                    <tr class="summary-row">
+                        <td class="text-start sticky-name-col">合計（出席 / 欠席）</td>
+                        {% for d in month_sundays %}
+                        {% set cnt = monthly_date_counts[d] %}
+                        <td>
+                            <span class="text-success">出席 {{ cnt.present }}名</span> /
+                            <span class="text-danger">欠席 {{ cnt.absent }}名</span>
+                        </td>
+                        {% endfor %}
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+
+        <!-- モバイル表示: 日別サマリーチップ ＋ 選択日のみのスタッフ一覧 -->
+        <div class="d-md-none">
+            <div class="mobile-sunday-strip mb-3">
+                {% for d in month_sundays %}
+                {% set cnt = monthly_date_counts[d] %}
+                <a href="{{ url_for('staff.staff_attendance', date=d.strftime('%Y-%m-%d')) }}"
+                   class="mobile-sunday-chip {% if d == target_date %}active{% endif %}">
+                    <div class="fw-bold small">{{ d.month }}/{{ d.day }}（日）</div>
+                    <div class="chip-counts text-muted" style="font-size: 0.72rem;">
+                        出{{ cnt.present }} / 欠{{ cnt.absent }}
+                    </div>
+                </a>
+                {% endfor %}
+            </div>
+
+            {% for st in staff_attendance_list %}
+            {% set cell = st.by_date[target_date] %}
+            <div class="mobile-staff-card d-flex justify-content-between align-items-center gap-2 py-2 px-3 mb-2">
+                <div class="min-w-0">
+                    <div class="fw-bold text-truncate">
+                        {{ st.name }}
+                        {% if not st.has_line_id %}
+                        <span class="badge bg-light text-muted border fw-normal ms-1" style="font-size: 0.65rem;">LINE未連携</span>
+                        {% endif %}
+                    </div>
+                    <div class="d-flex align-items-center gap-1 mt-1">
+                        {% if cell.status == 'present' %}
+                            <span class="badge bg-success">出席</span>
+                        {% elif cell.status == 'absent' %}
+                            <span class="badge bg-danger">欠席</span>
+                        {% else %}
+                            <span class="badge bg-secondary-subtle text-secondary border">未回答</span>
+                        {% endif %}
+                        {% if cell.source in ('line_message', 'line_postback') %}
+                            <span class="small text-success"><i class="bi bi-chat-dots-fill"></i> LINE</span>
+                        {% endif %}
+                    </div>
+                </div>
+                {% if current_user.role == 'admin' or current_user.id == st.staff_id %}
+                <div class="mobile-att-btns flex-shrink-0" role="group">
+                    <form method="POST" action="{{ url_for('staff.update_staff_attendance') }}" class="d-inline">
+                        <input type="hidden" name="date" value="{{ target_date.strftime('%Y-%m-%d') }}">
+                        <input type="hidden" name="return_date" value="{{ target_date.strftime('%Y-%m-%d') }}">
+                        <input type="hidden" name="staff_id" value="{{ st.staff_id }}">
+                        <input type="hidden" name="status" value="present">
+                        <button type="submit" class="btn {{ 'btn-success shadow-sm' if cell.status == 'present' else 'btn-outline-success' }}">出席</button>
+                    </form>
+                    <form method="POST" action="{{ url_for('staff.update_staff_attendance') }}" class="d-inline">
+                        <input type="hidden" name="date" value="{{ target_date.strftime('%Y-%m-%d') }}">
+                        <input type="hidden" name="return_date" value="{{ target_date.strftime('%Y-%m-%d') }}">
+                        <input type="hidden" name="staff_id" value="{{ st.staff_id }}">
+                        <input type="hidden" name="status" value="absent">
+                        <button type="submit" class="btn {{ 'btn-danger shadow-sm' if cell.status == 'absent' else 'btn-outline-danger' }}">欠席</button>
+                    </form>
+                </div>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

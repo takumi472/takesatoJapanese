@@ -409,3 +409,271 @@ def delete_staff(id):
         flash(f"削除中にエラーが発生しました: {str(e)}", "danger")
 
     return redirect(url_for("staff.staff_list"))
+
+
+def _parse_target_sunday(date_str: str | None):
+    from app.staff.attendance_service import get_sunday_of_week
+
+    if date_str:
+        try:
+            return get_sunday_of_week(datetime.strptime(date_str, "%Y-%m-%d").date())
+        except ValueError:
+            pass
+    return get_sunday_of_week(datetime.now().date())
+
+
+@staff_bp.route("/attendance")
+@login_required
+def staff_attendance():
+    """スタッフ出欠一覧（1ヶ月分マトリクス）＆ 欠席スタッフの生徒自動再割当ページ"""
+    from app.line_messaging import is_line_configured
+    from app.staff.attendance_service import (
+        build_staff_attendance_and_assignments,
+        get_sundays_in_month,
+    )
+
+    month_str = request.args.get("month")
+    date_str = request.args.get("date")
+
+    if month_str and not date_str:
+        try:
+            year_val, month_val = map(int, month_str.split("-"))
+            month_sundays_tmp = get_sundays_in_month(year_val, month_val)
+            target_date = month_sundays_tmp[0]
+        except Exception:
+            target_date = _parse_target_sunday(None)
+    else:
+        target_date = _parse_target_sunday(date_str)
+
+    data = build_staff_attendance_and_assignments(target_date)
+
+    # 前月・翌月（YYYY-MM）を計算
+    if target_date.month == 1:
+        prev_month = f"{target_date.year - 1}-12"
+    else:
+        prev_month = f"{target_date.year}-{target_date.month - 1:02d}"
+
+    if target_date.month == 12:
+        next_month = f"{target_date.year + 1}-01"
+    else:
+        next_month = f"{target_date.year}-{target_date.month + 1:02d}"
+
+    current_month = f"{target_date.year}-{target_date.month:02d}"
+
+    from app.models import LineAttendanceLog
+
+    unsynced_line_count = LineAttendanceLog.query.filter_by(synced=False).count()
+
+    return render_template(
+        "staff/attendance.html",
+        target_date=target_date,
+        current_month=current_month,
+        prev_month=prev_month,
+        next_month=next_month,
+        month_sundays=data["month_sundays"],
+        monthly_date_counts=data["monthly_date_counts"],
+        staff_attendance_list=data["staff_attendance_list"],
+        assignments=data["assignments"],
+        summary=data["summary"],
+        available_staff_options=data["available_staff_options"],
+        line_configured=is_line_configured(),
+        unsynced_line_count=unsynced_line_count,
+    )
+
+
+@staff_bp.route("/attendance/update", methods=["POST"])
+@login_required
+def update_staff_attendance():
+    """スタッフの出欠ステータスを手動更新する"""
+    from app.staff.attendance_service import upsert_staff_attendance
+
+    target_date = _parse_target_sunday(request.form.get("date"))
+    return_date = _parse_target_sunday(
+        request.form.get("return_date") or request.form.get("date")
+    )
+    staff_id = request.form.get("staff_id", type=int)
+    status = request.form.get("status", "unknown")
+
+    if not staff_id or status not in ("present", "absent", "unknown"):
+        flash("出欠の更新パラメータが不正です。", "danger")
+        return redirect(
+            url_for("staff.staff_attendance", date=return_date.strftime("%Y-%m-%d"))
+        )
+
+    # 一般スタッフは自分自身のみ変更可、管理者は全員変更可
+    if current_user.role != "admin" and current_user.id != staff_id:
+        flash("他のスタッフの出欠を変更する権限がありません。", "danger")
+        return redirect(
+            url_for("staff.staff_attendance", date=return_date.strftime("%Y-%m-%d"))
+        )
+
+    upsert_staff_attendance(
+        staff_id=staff_id,
+        lesson_date=target_date,
+        status=status,
+        source="manual",
+    )
+    status_ja = {"present": "出席", "absent": "欠席", "unknown": "未回答"}[status]
+    flash(
+        f"{target_date.month}月{target_date.day}日の出欠を「{status_ja}」に更新しました。",
+        "success",
+    )
+    return redirect(
+        url_for("staff.staff_attendance", date=return_date.strftime("%Y-%m-%d"))
+    )
+
+
+@staff_bp.route("/assignments")
+@login_required
+def student_assignments():
+    """生徒自動担当割ふりページ（欠席スタッフの生徒を過去担当へ自動再割当）"""
+    from datetime import timedelta
+    from app.line_messaging import is_line_configured
+    from app.staff.attendance_service import build_staff_attendance_and_assignments
+
+    target_date = _parse_target_sunday(request.args.get("date"))
+    data = build_staff_attendance_and_assignments(target_date)
+
+    prev_sunday = target_date - timedelta(days=7)
+    next_sunday = target_date + timedelta(days=7)
+
+    return render_template(
+        "staff/assignments.html",
+        target_date=target_date,
+        prev_sunday=prev_sunday,
+        next_sunday=next_sunday,
+        month_sundays=data["month_sundays"],
+        assignments=data["assignments"],
+        summary=data["summary"],
+        available_staff_options=data["available_staff_options"],
+        line_configured=is_line_configured(),
+    )
+
+
+@staff_bp.route("/attendance/assign", methods=["POST"])
+@login_required
+def update_student_assignment():
+    """生徒の担当スタッフ割当を手動保存・または自動割当にリセットする"""
+    from app.models import StudentAssignment
+
+    if current_user.role != "admin":
+        flash("担当割当を変更する権限がありません。", "danger")
+        return redirect(url_for("staff.student_assignments"))
+
+    target_date = _parse_target_sunday(request.form.get("date"))
+    student_id = request.form.get("student_id", type=int)
+    assigned_staff_id_raw = request.form.get("assigned_staff_id", "").strip()
+
+    if not student_id:
+        flash("生徒が指定されていません。", "danger")
+        return redirect(
+            url_for("staff.student_assignments", date=target_date.strftime("%Y-%m-%d"))
+        )
+
+    existing = StudentAssignment.query.filter_by(
+        student_id=student_id, lesson_date=target_date
+    ).first()
+
+    if not assigned_staff_id_raw or assigned_staff_id_raw == "auto":
+        if existing:
+            db.session.delete(existing)
+            db.session.commit()
+        flash("自動割当にリセットしました。", "info")
+    else:
+        assigned_staff_id = int(assigned_staff_id_raw)
+        if existing:
+            existing.assigned_staff_id = assigned_staff_id
+            existing.reason = "手動設定"
+            existing.updated_at = datetime.utcnow()
+        else:
+            db.session.add(
+                StudentAssignment(
+                    student_id=student_id,
+                    lesson_date=target_date,
+                    assigned_staff_id=assigned_staff_id,
+                    reason="手動設定",
+                )
+            )
+        db.session.commit()
+        flash("担当スタッフを手動設定しました。", "success")
+
+    return redirect(
+        url_for("staff.student_assignments", date=target_date.strftime("%Y-%m-%d"))
+    )
+
+
+@staff_bp.route("/attendance/sync-line", methods=["POST"])
+@login_required
+def sync_line_attendance():
+    """未紐付けのLINE出欠ログを手動で再同期する"""
+    from app.staff.attendance_service import sync_unmatched_line_attendance
+
+    if current_user.role != "admin":
+        flash("同期を実行する権限がありません。", "danger")
+        return redirect(url_for("staff.staff_attendance"))
+
+    target_date = _parse_target_sunday(request.form.get("date"))
+    res = sync_unmatched_line_attendance()
+    flash(
+        f"LINE出欠を同期しました（確認: {res['checked']}件 / 反映: {res['synced']}件 / 未紐付け残: {res['unmatched']}件）。",
+        "info",
+    )
+    return redirect(
+        url_for("staff.staff_attendance", date=target_date.strftime("%Y-%m-%d"))
+    )
+
+
+@staff_bp.route("/attendance/send-check", methods=["POST"])
+@login_required
+def send_line_attendance_check():
+    """LINEグループへ出欠確認ボタン（Flex Message）を送信する"""
+    from app.line_messaging import send_attendance_check_to_line_group
+
+    if current_user.role != "admin":
+        flash("LINEグループへ送信する権限がありません。", "danger")
+        return redirect(url_for("staff.staff_attendance"))
+
+    target_date = _parse_target_sunday(request.form.get("date"))
+    ok, status = send_attendance_check_to_line_group(target_date)
+    if ok:
+        flash("LINEグループに出欠確認メッセージを送信しました。", "success")
+    elif status == "not_configured":
+        flash(
+            "LINE通知の環境変数（LINE_CHANNEL_ACCESS_TOKEN / LINE_GROUP_ID）が未設定です。",
+            "warning",
+        )
+    else:
+        flash(f"LINE送信に失敗しました: {status}", "danger")
+
+    return redirect(
+        url_for("staff.staff_attendance", date=target_date.strftime("%Y-%m-%d"))
+    )
+
+
+@staff_bp.route("/attendance/share-assignments", methods=["POST"])
+@login_required
+def share_line_assignments():
+    """現在の担当割当（欠席に伴う自動再割当含む）をLINEグループへ共有する"""
+    from app.line_messaging import send_assignment_summary_to_line_group
+    from app.staff.attendance_service import build_staff_attendance_and_assignments
+
+    if current_user.role != "admin":
+        flash("LINEグループへ共有する権限がありません。", "danger")
+        return redirect(url_for("staff.student_assignments"))
+
+    target_date = _parse_target_sunday(request.form.get("date"))
+    data = build_staff_attendance_and_assignments(target_date)
+    ok, status = send_assignment_summary_to_line_group(target_date, data)
+    if ok:
+        flash("担当割当一覧をLINEグループに共有しました。", "success")
+    elif status == "not_configured":
+        flash(
+            "LINE通知の環境変数（LINE_CHANNEL_ACCESS_TOKEN / LINE_GROUP_ID）が未設定です。",
+            "warning",
+        )
+    else:
+        flash(f"LINE共有に失敗しました: {status}", "danger")
+
+    return redirect(
+        url_for("staff.student_assignments", date=target_date.strftime("%Y-%m-%d"))
+    )

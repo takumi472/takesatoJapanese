@@ -206,9 +206,14 @@ def create_app(env_name="development"):
     with app.app_context():
         try:
             from sqlalchemy import text
-            from app.models import TextbookOrder  # モデル読み込み
+            from app.models import (
+                TextbookOrder,
+                StaffAttendance,
+                StudentAssignment,
+                LineAttendanceLog,
+            )  # モデル読み込み
 
-            db.create_all()  # 未作成テーブル（textbook_orders等）の自動生成
+            db.create_all()  # 未作成テーブルの自動生成
 
             if db.engine.dialect.name == "sqlite":
                 res = db.session.execute(text("PRAGMA table_info(students);")).fetchall()
@@ -293,5 +298,16 @@ def create_app(env_name="development"):
     app.register_blueprint(meeting_bp, url_prefix="/meeting")
     app.register_blueprint(textbook_bp, url_prefix="/textbook")
     app.register_blueprint(line_bp, url_prefix="/line")
+
+    # 環境変数 LINE_AUTO_SYNC_WEBHOOK=true の場合、起動時にLINE Webhook URLを自動反映
+    if os.environ.get("LINE_AUTO_SYNC_WEBHOOK", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    ):
+        with app.app_context():
+            from app.line_messaging import sync_line_webhook_url
+
+            sync_line_webhook_url()
 
     return app

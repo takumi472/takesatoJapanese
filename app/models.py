@@ -236,3 +236,82 @@ class TextbookOrder(db.Model):
             "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else None,
             "updated_at": self.updated_at.strftime("%Y-%m-%d %H:%M:%S") if self.updated_at else None,
         }
+
+
+class StaffAttendance(db.Model):
+    """
+    スタッフの出欠管理テーブル（LINEグループメッセージ / ボタン / 手動入力）
+    """
+
+    __tablename__ = "staff_attendances"
+    __table_args__ = (
+        db.UniqueConstraint("staff_id", "lesson_date", name="uq_staff_attendance_date"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    staff_id = db.Column(
+        db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    lesson_date = db.Column(db.Date, nullable=False, index=True)
+    status = db.Column(
+        db.String(20), nullable=False, default="unknown"
+    )  # 'present', 'absent', 'unknown'
+    source = db.Column(
+        db.String(30), nullable=False, default="manual"
+    )  # 'line_message', 'line_postback', 'manual'
+    raw_message = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(
+        db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
+    )
+
+    staff_user = db.relationship("User", foreign_keys=[staff_id], backref="attendances")
+
+
+class StudentAssignment(db.Model):
+    """
+    特定レッスン日の生徒担当スタッフ割当テーブル（手動調整・確定結果の保存用）
+    """
+
+    __tablename__ = "student_assignments"
+    __table_args__ = (
+        db.UniqueConstraint("student_id", "lesson_date", name="uq_student_assignment_date"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    student_id = db.Column(
+        db.Integer, db.ForeignKey("students.id", ondelete="CASCADE"), nullable=False
+    )
+    lesson_date = db.Column(db.Date, nullable=False, index=True)
+    assigned_staff_id = db.Column(
+        db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reason = db.Column(db.String(100), nullable=True)
+    updated_at = db.Column(
+        db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
+    )
+
+    student = db.relationship("Student", foreign_keys=[student_id], backref="assignments")
+    assigned_staff = db.relationship("User", foreign_keys=[assigned_staff_id])
+
+
+class LineAttendanceLog(db.Model):
+    """
+    LINEグループから受信した出欠メッセージ・ボタン回答の生ログ。
+    未紐付けスタッフの発言も保持し、定期Sync時に自動照合して staff_attendances へ反映する。
+    """
+
+    __tablename__ = "line_attendance_logs"
+
+    id = db.Column(db.Integer, primary_key=True)
+    line_user_id = db.Column(db.String(100), nullable=False, index=True)
+    group_id = db.Column(db.String(100), nullable=True)
+    display_name = db.Column(db.String(100), nullable=True)
+    lesson_date = db.Column(db.Date, nullable=False, index=True)
+    status = db.Column(db.String(20), nullable=False)  # 'present' / 'absent'
+    source = db.Column(db.String(30), nullable=False, default="line_message")
+    raw_message = db.Column(db.Text, nullable=True)
+    matched_staff_id = db.Column(
+        db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    synced = db.Column(db.Boolean, default=False, nullable=False, index=True)
+    received_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)

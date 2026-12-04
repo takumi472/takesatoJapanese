@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ target_date.strftime('%Y年%m月%d日') }} 生徒自動割ふり - 武里日本語教室</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/icon-192.png') }}?v=1">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
+    <style>
+        body {
+            background-color: #f0ebf8;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+        }
+        .main-container {
+            max-width: 1200px;
+            margin: 24px auto 60px auto;
+            padding: 0 15px;
+        }
+        .page-header {
+            background-color: #fff;
+            border-top: 8px solid #673ab7;
+            border-radius: 8px;
+            padding: 24px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .section-card {
+            background-color: #fff;
+            border-radius: 8px;
+            padding: 20px 24px;
+            margin-bottom: 24px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .stat-card {
+            background: #fff;
+            border-radius: 8px;
+            padding: 14px 12px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+            text-align: center;
+            height: 100%;
+        }
+        .stat-value {
+            font-size: 1.65rem;
+            font-weight: 700;
+            line-height: 1.2;
+        }
+        .stat-label {
+            font-size: 0.82rem;
+            color: #6c757d;
+            margin-top: 2px;
+        }
+        .reassigned-row {
+            background-color: #fff8e1 !important;
+        }
+        .unassigned-row {
+            background-color: #fdecea !important;
+        }
+        .past-staff-pill {
+            display: inline-block;
+            font-size: 0.78rem;
+            padding: 2px 8px;
+            border-radius: 999px;
+            margin: 2px 3px 2px 0;
+            border: 1px solid #dee2e6;
+            background: #f8f9fa;
+        }
+        .past-staff-pill.is-present {
+            background: #e8f5e9;
+            border-color: #a5d6a7;
+            color: #1b5e20;
+        }
+        .past-staff-pill.is-absent {
+            background: #ffebee;
+            border-color: #ef9a9a;
+            color: #b71c1c;
+            text-decoration: line-through;
+        }
+        .mobile-student-card {
+            border: 1px solid #e9ecef;
+            border-left: 4px solid #673ab7;
+            border-radius: 8px;
+            padding: 14px;
+            margin-bottom: 12px;
+            background: #fff;
+        }
+        .mobile-student-card.is-reassigned {
+            border-left-color: #ffc107;
+            background: #fffdf4;
+        }
+        .mobile-student-card.is-unassigned {
+            border-left-color: #dc3545;
+            background: #fff8f8;
+        }
+        @media (max-width: 767.98px) {
+            .main-container {
+                margin: 10px auto 36px auto;
+                padding: 0 10px;
+            }
+            .page-header, .section-card {
+                padding: 14px 12px;
+                margin-bottom: 14px;
+            }
+            .page-header h1 {
+                font-size: 1.12rem;
+            }
+            .stat-value {
+                font-size: 1.45rem;
+            }
+            .stat-label {
+                font-size: 0.76rem;
+            }
+            input, select {
+                font-size: 16px !important;
+            }
+            .date-nav-wrap,
+            .action-wrap,
+            .action-wrap form,
+            .action-wrap button,
+            .action-wrap a {
+                width: 100%;
+            }
+            .date-nav-inner {
+                width: 100%;
+                display: flex;
+                gap: 6px;
+                align-items: center;
+            }
+            .date-nav-inner form {
+                flex: 1 1 auto;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div class="main-container">
+    <!-- ヘッダー -->
+    <div class="page-header d-flex justify-content-between align-items-center flex-wrap gap-3">
+        <div>
+            <div class="d-flex align-items-center gap-2">
+                <a href="{{ url_for('auth.dashboard') }}" class="btn btn-outline-secondary btn-sm flex-shrink-0" title="ダッシュボードへ">
+                    <i class="bi bi-house-door-fill"></i>
+                </a>
+                <h1 class="h4 mb-0 fw-bold">生徒自動担当割ふり</h1>
+            </div>
+            <div class="mt-1 small text-muted">
+                対象日: <strong>{{ target_date.strftime('%Y年%m月%d日') }}（日）</strong>
+                ｜ 欠席スタッフの生徒を過去担当スタッフへ自動再割当します
+            </div>
+        </div>
+
+        <div class="date-nav-wrap d-flex align-items-center gap-2 flex-wrap">
+            <a href="{{ url_for('staff.staff_attendance', date=target_date.strftime('%Y-%m-%d')) }}" class="btn btn-sm btn-outline-secondary text-nowrap">
+                <i class="bi bi-calendar3 me-1"></i> スタッフ出欠一覧へ
+            </a>
+            <div class="date-nav-inner d-flex align-items-center gap-1">
+                <a href="{{ url_for('staff.student_assignments', date=prev_sunday.strftime('%Y-%m-%d')) }}" class="btn btn-sm btn-outline-secondary text-nowrap">
+                    <i class="bi bi-chevron-left"></i> 前週
+                </a>
+                <form method="GET" action="{{ url_for('staff.student_assignments') }}" class="d-flex align-items-center gap-1 mb-0">
+                    <input type="date" name="date" class="form-control form-control-sm" value="{{ target_date.strftime('%Y-%m-%d') }}">
+                    <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap">変更</button>
+                </form>
+                <a href="{{ url_for('staff.student_assignments', date=next_sunday.strftime('%Y-%m-%d')) }}" class="btn btn-sm btn-outline-secondary text-nowrap">
+                    翌週 <i class="bi bi-chevron-right"></i>
+                </a>
+            </div>
+        </div>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }} alert-dismissible fade show shadow-sm" role="alert">
+                    {{ message }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <!-- サマリーカード -->
+    <div class="row g-2 g-md-3 mb-3 mb-md-4">
+        <div class="col-6 col-md-3">
+            <div class="stat-card border-start border-4 border-success">
+                <div class="stat-value text-success">{{ summary.present_count }}</div>
+                <div class="stat-label">出席スタッフ</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="stat-card border-start border-4 border-danger">
+                <div class="stat-value text-danger">{{ summary.absent_count }}</div>
+                <div class="stat-label">欠席スタッフ</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="stat-card border-start border-4 border-warning">
+                <div class="stat-value text-warning">{{ summary.reassigned_count }}</div>
+                <div class="stat-label">自動再割当</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="stat-card border-start border-4 border-primary">
+                <div class="stat-value text-primary">{{ summary.total_students }}</div>
+                <div class="stat-label">対象生徒数</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- LINE共有バー（管理者のみ） -->
+    {% if current_user.role == 'admin' %}
+    <div class="section-card d-flex justify-content-between align-items-center flex-wrap gap-2 py-3">
+        <div class="small text-muted">
+            <i class="bi bi-chat-dots-fill text-success me-1"></i>
+            <strong>LINEグループ共有:</strong>
+            {{ target_date.month }}/{{ target_date.day }} の担当割当（欠席時の再割当含む）をLINEグループへ投稿できます。
+            {% if not line_configured %}
+                <span class="badge bg-warning text-dark ms-1">LINE未設定</span>
+            {% endif %}
+        </div>
+        <div class="action-wrap d-flex flex-column flex-md-row gap-2">
+            <form method="POST" action="{{ url_for('staff.share_line_assignments') }}" class="mb-0">
+                <input type="hidden" name="date" value="{{ target_date.strftime('%Y-%m-%d') }}">
+                <button type="submit" class="btn btn-sm btn-primary" {% if not line_configured %}disabled{% endif %}>
+                    <i class="bi bi-share-fill me-1"></i> 担当割当をLINEグループに共有
+                </button>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- 生徒担当割当一覧 -->
+    <div class="section-card">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <div>
+                <h2 class="h5 mb-0 fw-bold">
+                    <i class="bi bi-arrow-left-right text-primary me-1"></i>
+                    {{ target_date.month }}月{{ target_date.day }}日（日） 担当一覧（{{ summary.total_students }}名）
+                </h2>
+                <div class="small text-muted mt-1">
+                    前回担当が<strong>欠席</strong>の場合、<strong>過去に担当した別スタッフ</strong>（出席優先・担当数の少ない順）へ自動再割当します。
+                </div>
+            </div>
+            <div class="btn-group btn-group-sm flex-wrap" role="group">
+                {% for d in month_sundays %}
+                <a href="{{ url_for('staff.student_assignments', date=d.strftime('%Y-%m-%d')) }}"
+                   class="btn {{ 'btn-primary' if d == target_date else 'btn-outline-primary' }}">
+                    {{ d.month }}/{{ d.day }}
+                </a>
+                {% endfor %}
+            </div>
+        </div>
+
+        <!-- デスクトップ表示 -->
+        <div class="d-none d-md-block table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>生徒名</th>
+                        <th>前回担当</th>
+                        <th>過去に担当したスタッフ</th>
+                        <th>今回の担当</th>
+                        <th>割当理由</th>
+                        {% if current_user.role == 'admin' %}
+                        <th style="min-width: 190px;">手動調整</th>
+                        {% endif %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in assignments %}
+                    <tr class="{% if item.last_staff_status == 'absent' and not item.assigned_staff_id %}unassigned-row{% elif item.reassigned %}reassigned-row{% endif %}">
+                        <td>
+                            <div class="fw-semibold">{{ item.student.name_kana }}</div>
+                            <div class="small text-muted">{{ item.student.country_of_origin }} / {{ item.student.jlpt_level }}</div>
+                        </td>
+                        <td>
+                            <div>
+                                {{ item.last_staff_name }}
+                                {% if item.last_staff_status == 'absent' %}
+                                    <span class="badge bg-danger ms-1">欠席</span>
+                                {% elif item.last_staff_status == 'present' %}
+                                    <span class="badge bg-success ms-1">出席</span>
+                                {% endif %}
+                            </div>
+                            {% if item.last_lesson_date %}
+                            <div class="small text-muted">{{ item.last_lesson_date.strftime('%m/%d') }}</div>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if item.past_other_staff %}
+                                {% for ps in item.past_other_staff %}
+                                <span class="past-staff-pill {% if ps.status == 'present' %}is-present{% elif ps.status == 'absent' %}is-absent{% endif %}">
+                                    {{ ps.short_name }} ({{ ps.count }}回)
+                                </span>
+                                {% endfor %}
+                            {% else %}
+                                <span class="small text-muted">なし</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if item.assigned_staff_id %}
+                                <span class="fw-bold {% if item.reassigned %}text-warning-emphasis{% else %}text-dark{% endif %}">
+                                    {{ item.assigned_staff_name }}
+                                </span>
+                                {% if item.reassigned %}
+                                    <span class="badge bg-warning text-dark ms-1">再割当</span>
+                                {% endif %}
+                            {% else %}
+                                <span class="badge bg-danger">未割当</span>
+                            {% endif %}
+                        </td>
+                        <td class="small text-muted">{{ item.reason }}</td>
+                        {% if current_user.role == 'admin' %}
+                        <td>
+                            <form method="POST" action="{{ url_for('staff.update_student_assignment') }}" class="d-flex gap-1 mb-0">
+                                <input type="hidden" name="date" value="{{ target_date.strftime('%Y-%m-%d') }}">
+                                <input type="hidden" name="student_id" value="{{ item.student.id }}">
+                                <select name="assigned_staff_id" class="form-select form-select-sm">
+                                    <option value="auto" {% if not item.is_manual %}selected{% endif %}>自動割当</option>
+                                    {% for opt in available_staff_options %}
+                                    <option value="{{ opt.id }}" {% if item.is_manual and item.assigned_staff_id == opt.id %}selected{% endif %}>
+                                        {{ opt.name }}{% if opt.status == 'present' %}（出席）{% elif opt.status == 'absent' %}（欠席）{% endif %}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                                <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap">保存</button>
+                            </form>
+                        </td>
+                        {% endif %}
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="6" class="text-center text-muted py-4">対象の生徒がいません。</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <!-- モバイル表示 -->
+        <div class="d-md-none">
+            {% for item in assignments %}
+            <div class="mobile-student-card {% if item.last_staff_status == 'absent' and not item.assigned_staff_id %}is-unassigned{% elif item.reassigned %}is-reassigned{% endif %}">
+                <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                    <div>
+                        <div class="fw-bold">{{ item.student.name_kana }}</div>
+                        <div class="small text-muted">{{ item.student.country_of_origin }} / {{ item.student.jlpt_level }}</div>
+                    </div>
+                    <div class="text-end">
+                        {% if item.assigned_staff_id %}
+                            <span class="fw-bold {% if item.reassigned %}text-warning-emphasis{% else %}text-dark{% endif %}">
+                                {{ item.assigned_staff_name }}
+                            </span>
+                            {% if item.reassigned %}
+                                <div><span class="badge bg-warning text-dark">再割当</span></div>
+                            {% endif %}
+                        {% else %}
+                            <span class="badge bg-danger">未割当</span>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="small mb-1">
+                    <span class="text-muted">前回担当:</span>
+                    <strong>{{ item.last_staff_name }}</strong>
+                    {% if item.last_staff_status == 'absent' %}
+                        <span class="badge bg-danger ms-1">欠席</span>
+                    {% elif item.last_staff_status == 'present' %}
+                        <span class="badge bg-success ms-1">出席</span>
+                    {% endif %}
+                    {% if item.last_lesson_date %}
+                        <span class="text-muted ms-1">({{ item.last_lesson_date.strftime('%m/%d') }})</span>
+                    {% endif %}
+                </div>
+
+                <div class="small mb-2">
+                    <span class="text-muted">過去担当:</span>
+                    {% if item.past_other_staff %}
+                        {% for ps in item.past_other_staff %}
+                        <span class="past-staff-pill {% if ps.status == 'present' %}is-present{% elif ps.status == 'absent' %}is-absent{% endif %}">
+                            {{ ps.short_name }} ({{ ps.count }}回)
+                        </span>
+                        {% endfor %}
+                    {% else %}
+                        <span class="text-muted">なし</span>
+                    {% endif %}
+                </div>
+
+                <div class="small text-muted mb-2">
+                    <i class="bi bi-info-circle me-1"></i>{{ item.reason }}
+                </div>
+
+                {% if current_user.role == 'admin' %}
+                <form method="POST" action="{{ url_for('staff.update_student_assignment') }}" class="d-flex gap-2 mb-0 pt-2 border-top">
+                    <input type="hidden" name="date" value="{{ target_date.strftime('%Y-%m-%d') }}">
+                    <input type="hidden" name="student_id" value="{{ item.student.id }}">
+                    <select name="assigned_staff_id" class="form-select form-select-sm">
+                        <option value="auto" {% if not item.is_manual %}selected{% endif %}>自動割当</option>
+                        {% for opt in available_staff_options %}
+                        <option value="{{ opt.id }}" {% if item.is_manual and item.assigned_staff_id == opt.id %}selected{% endif %}>
+                            {{ opt.name }}{% if opt.status == 'present' %}（出席）{% elif opt.status == 'absent' %}（欠席）{% endif %}
+                        </option>
+                        {% endfor %}
+                    </select>
+                    <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap px-3">保存</button>
+                </form>
+                {% endif %}
+            </div>
+            {% else %}
+            <div class="text-center text-muted py-4">対象の生徒がいません。</div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
