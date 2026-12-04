@@ -149,9 +149,9 @@ def parse_attendance_from_text(
                 status = "present"
                 break
 
-    # メッセージ内に明示的な日付 (例: 2026/12/6, 12/6, 12月6日) があれば解析
+    # メッセージ内に明示的な日付 (例: 2026/12/6, 12/6, 12／6, 12月6日) があれば解析
     parsed_date = None
-    m_full = re.search(r"(\d{4})[/\-年](\d{1,2})[/\-月](\d{1,2})日?", normalized)
+    m_full = re.search(r"(\d{4})[/／\-年](\d{1,2})[/／\-月](\d{1,2})日?", normalized)
     if m_full:
         try:
             parsed_date = date(
@@ -160,7 +160,7 @@ def parse_attendance_from_text(
         except ValueError:
             parsed_date = None
     else:
-        m_md = re.search(r"(\d{1,2})[/月](\d{1,2})日?", normalized)
+        m_md = re.search(r"(\d{1,2})[/／月](\d{1,2})日?", normalized)
         if m_md:
             month, day = int(m_md.group(1)), int(m_md.group(2))
             year = ref.year
@@ -283,7 +283,7 @@ def sync_unmatched_line_attendance(target_date: date | None = None) -> dict:
     未同期の LineAttendanceLog（受信時にスタッフ未紐付けだったLINE発言等）を再照合し、
     一致したスタッフの出欠を staff_attendances へ反映する。
     """
-    from app.line_messaging import get_line_group_member_display_name
+    from app.line_messaging import _log_line, get_line_group_member_display_name
 
     query = LineAttendanceLog.query.filter_by(synced=False).order_by(
         LineAttendanceLog.received_at.asc()
@@ -292,6 +292,9 @@ def sync_unmatched_line_attendance(target_date: date | None = None) -> dict:
         query = query.filter_by(lesson_date=get_sunday_of_week(target_date))
 
     pending_logs = query.all()
+    _log_line(
+        f"Syncing unmatched LineAttendanceLog: pending_count={len(pending_logs)}, target_date={target_date}"
+    )
     synced_count = 0
     still_unmatched = 0
 
@@ -318,8 +321,17 @@ def sync_unmatched_line_attendance(target_date: date | None = None) -> dict:
             log.matched_staff_id = staff_user.id
             log.synced = True
             synced_count += 1
+            _log_line(
+                f"Sync MATCHED: log_id={log.id} -> staff_id={staff_user.id} ({get_staff_display_name(staff_user)}), "
+                f"date={log.lesson_date}, status={log.status}"
+            )
         else:
             still_unmatched += 1
+            _log_line(
+                f"Sync UNMATCHED: log_id={log.id}, line_user_id={log.line_user_id}, "
+                f"display_name={display_name!r}, date={log.lesson_date}, status={log.status}",
+                level="warning",
+            )
 
     if pending_logs:
         db.session.commit()

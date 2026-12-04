@@ -279,10 +279,26 @@ def send_line_group_messages(messages: list[dict]) -> tuple[bool, str]:
         return False, error_msg
 
 
+def _log_line(message: str, level: str = "info") -> None:
+    """Cloud Run / ローカル両方で確実にログ出力するヘルパー。"""
+    prefix = f"[LINE] {message}"
+    if level == "error":
+        current_app.logger.error(prefix)
+    elif level == "warning":
+        current_app.logger.warning(prefix)
+    else:
+        current_app.logger.info(prefix)
+    print(prefix, flush=True)
+
+
 def get_line_group_member_display_name(group_id: str, user_id: str) -> str | None:
     """LINEグループメンバーのプロフィールから表示名を取得する。"""
     access_token = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN")
     if not access_token or not group_id or not user_id:
+        _log_line(
+            f"Skip profile fetch: token_set={bool(access_token)}, group_id={group_id}, user_id={user_id}",
+            level="warning",
+        )
         return None
     url = f"https://api.line.me/v2/bot/group/{group_id}/member/{user_id}"
     try:
@@ -292,9 +308,15 @@ def get_line_group_member_display_name(group_id: str, user_id: str) -> str | Non
             timeout=5,
         )
         if resp.status_code == 200:
-            return resp.json().get("displayName")
+            name = resp.json().get("displayName")
+            _log_line(f"Fetched LINE profile: user_id={user_id}, display_name={name!r}")
+            return name
+        _log_line(
+            f"LINE profile fetch failed: status={resp.status_code}, body={resp.text[:200]}",
+            level="warning",
+        )
     except requests.RequestException as e:
-        current_app.logger.warning(f"Failed to fetch LINE group member profile: {e}")
+        _log_line(f"Failed to fetch LINE group member profile: {e}", level="warning")
     return None
 
 
@@ -436,15 +458,21 @@ def line_webhook():
     LINE Messaging API Webhook エンドポイント。
     1. グループイベントの groupId をログ出力
     2. LINEグループ内のテキストメッセージ（「出席」「欠席」「休み」等）や
-       出欠確認ボタン（postback）からスタッフ出欠を自動収集
+       出欠確認ボタン（postback）からスタッフ出欠を自動収集し LineAttendanceLog へ格納
     """
     channel_secret = os.environ.get("LINE_CHANNEL_SECRET")
     raw_body = request.get_data()
+    _log_line(
+        f"Webhook received: content_length={len(raw_body)}, has_secret={bool(channel_secret)}"
+    )
 
     if channel_secret:
         signature = request.headers.get("X-Line-Signature", "")
         if not signature or not _verify_line_signature(raw_body, signature, channel_secret):
-            current_app.logger.warning("LINE webhook rejected: invalid X-Line-Signature")
+            _log_line(
+                f"Webhook REJECTED: invalid X-Line-Signature (present={bool(signature)})",
+                level="warning",
+            )
             return jsonify({"status": "error", "message": "Invalid signature"}), 403
 
     from app.staff.attendance_service import (
@@ -454,22 +482,30 @@ def line_webhook():
         upsert_staff_attendance,
     )
 
-    configured_group_id = os.environ.get("LINE_GROUP_ID")
+    configured_group_id = (os.environ.get("LINE_GROUP_ID") or "").strip()
     payload = request.get_json(silent=True) or {}
     events = payload.get("events", [])
-    for event in events:
+    _log_line(
+        f"Webhook parsed: events_count={len(events)}, configured_group_id={configured_group_id or '(any)'}"
+    )
+
+    for idx, event in enumerate(events):
         event_type = event.get("type")
         source = event.get("source", {})
+        source_type = source.get("type")
         group_id = source.get("groupId")
         user_id = source.get("userId")
 
-        if group_id:
-            msg = f"LINE Webhook event='{event_type}' received from groupId={group_id}"
-            current_app.logger.warning(msg)
-            print(msg, flush=True)
+        _log_line(
+            f"Event[{idx}]: type={event_type}, source_type={source_type}, groupId={group_id}, userId={user_id}"
+        )
 
         # 設定済みのグループIDがある場合は、そのグループからのイベントのみ出欠収集対象にする
         if configured_group_id and group_id and group_id != configured_group_id:
+            _log_line(
+                f"Event[{idx}] SKIPPED: groupId mismatch (received={group_id}, configured={configured_group_id})",
+                level="warning",
+            )
             continue
 
         status = None
@@ -481,8 +517,12 @@ def line_webhook():
             raw_text = event["message"].get("text", "")
             status, target_sunday = parse_attendance_from_text(raw_text)
             att_source = "line_message"
+            _log_line(
+                f"Event[{idx}] text parsed: text={raw_text!r} -> status={status}, target_sunday={target_sunday}"
+            )
         elif event_type == "postback":
-            pb_data = parse_qs(event.get("postback", {}).get("data", ""))
+            pb_raw = event.get("postback", {}).get("data", "")
+            pb_data = parse_qs(pb_raw)
             pb_status = (pb_data.get("attendance") or [None])[0]
             pb_date_str = (pb_data.get("date") or [None])[0]
             if pb_status in ("present", "absent"):
@@ -498,8 +538,20 @@ def line_webhook():
                         target_sunday = get_sunday_of_week(datetime.now().date())
                 else:
                     target_sunday = get_sunday_of_week(datetime.now().date())
+            _log_line(
+                f"Event[{idx}] postback parsed: data={pb_raw!r} -> status={status}, target_sunday={target_sunday}"
+            )
+        else:
+            _log_line(f"Event[{idx}] ignored (not text message or postback)")
+            continue
 
-        if status and target_sunday and user_id:
+        if not status or not target_sunday or not user_id:
+            _log_line(
+                f"Event[{idx}] skipped storage: status={status}, target_sunday={target_sunday}, user_id={user_id}"
+            )
+            continue
+
+        try:
             from app import db
             from app.models import LineAttendanceLog
 
@@ -533,14 +585,25 @@ def line_webhook():
                     source=att_source or "line_message",
                     raw_message=raw_text,
                 )
-                current_app.logger.info(
-                    f"Recorded LINE attendance: staff_id={staff_user.id}, date={target_sunday}, status={status}"
+                _log_line(
+                    f"Event[{idx}] SAVED & SYNCED: log_id={log_entry.id}, staff_id={staff_user.id}, "
+                    f"display_name={display_name!r}, date={target_sunday}, status={status}"
                 )
             else:
                 db.session.commit()
-                current_app.logger.warning(
-                    f"LINE attendance buffered (unlinked userId={user_id}, displayName={display_name})"
+                _log_line(
+                    f"Event[{idx}] SAVED (UNMATCHED): log_id={log_entry.id}, userId={user_id}, "
+                    f"display_name={display_name!r}, date={target_sunday}, status={status}",
+                    level="warning",
                 )
+        except Exception as e:
+            from app import db
+
+            db.session.rollback()
+            current_app.logger.error(
+                f"[LINE] Event[{idx}] DB SAVE FAILED: {e}", exc_info=True
+            )
+            print(f"[LINE] Event[{idx}] DB SAVE FAILED: {e}", flush=True)
 
     return jsonify({"status": "ok"}), 200
 
@@ -575,11 +638,14 @@ def cron_sync_attendance():
     定期実行用: 未紐付けのLINE出欠ログを再照合して staff_attendances へ同期する。
     """
     if not _verify_cron_request():
+        _log_line("Cron /cron/sync-attendance REJECTED (401 Unauthorized)", level="warning")
         return jsonify({"status": "error", "message": "Unauthorized"}), 401
 
     from app.staff.attendance_service import sync_unmatched_line_attendance
 
+    _log_line("Cron /cron/sync-attendance STARTED")
     result = sync_unmatched_line_attendance()
+    _log_line(f"Cron /cron/sync-attendance FINISHED: {result}")
     return jsonify({"status": "ok", "result": result}), 200
 
 
