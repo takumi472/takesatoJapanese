@@ -555,14 +555,18 @@ def _verify_cron_request() -> bool:
         current_app.logger.warning("Cron endpoint called but CRON_SECRET is not set.")
         return False
 
+    # X-Cron-Secret または Authorization: Bearer <CRON_SECRET> のどちらかが一致すれば許可
+    header_secret = request.headers.get("X-Cron-Secret", "").strip()
+    if header_secret and hmac.compare_digest(expected, header_secret):
+        return True
+
     auth_header = request.headers.get("Authorization", "")
-    token = ""
     if auth_header.startswith("Bearer "):
         token = auth_header[7:].strip()
-    else:
-        token = request.headers.get("X-Cron-Secret", "").strip()
+        if token and hmac.compare_digest(expected, token):
+            return True
 
-    return bool(token) and hmac.compare_digest(expected, token)
+    return False
 
 
 @line_bp.route("/cron/sync-attendance", methods=["POST"])
