@@ -400,7 +400,7 @@ def send_attendance_check_to_line_group(target_date) -> tuple[bool, str]:
 
 
 def send_assignment_summary_to_line_group(target_date, data: dict) -> tuple[bool, str]:
-    """スタッフ出欠と生徒担当割当（欠席時の自動再割当含む）をLINEグループへ共有する。"""
+    """スタッフ出欠とスタッフ別の生徒担当割当（欠席時の自動再割当含む）をLINEグループへ共有する。"""
     date_label = target_date.strftime("%Y年%m月%d日（日）")
     summary = data["summary"]
     lines = [
@@ -408,35 +408,22 @@ def send_assignment_summary_to_line_group(target_date, data: dict) -> tuple[bool
         f"出席スタッフ: {summary['present_count']}名 / 欠席: {summary['absent_count']}名",
     ]
 
-    reassigned = [a for a in data["assignments"] if a["reassigned"]]
-    if reassigned:
-        lines.extend(["", "【欠席に伴う担当変更（過去担当優先）】"])
-        for a in reassigned:
-            lines.append(
-                f"・{a['student'].name_kana} → {a['assigned_staff_name']}（前回: {a['last_staff_name']} 欠席）"
-            )
-
-    unassigned = [
-        a
-        for a in data["assignments"]
-        if a["last_staff_status"] == "absent" and not a["assigned_staff_id"]
-    ]
-    if unassigned:
-        lines.extend(["", "【要確認（割当先未定）】"])
-        for a in unassigned:
-            lines.append(
-                f"・{a['student'].name_kana}（前回: {a['last_staff_name']} 欠席）"
-            )
-
-    normal = [
-        a
-        for a in data["assignments"]
-        if not a["reassigned"] and a["assigned_staff_id"]
-    ]
-    if normal:
-        lines.extend(["", "【通常担当】"])
-        for a in normal:
-            lines.append(f"・{a['student'].name_kana} → {a['assigned_staff_name']}")
+    for grp in data.get("staff_groups", []):
+        if grp["staff_id"] is None:
+            lines.extend(["", f"【未割当（要確認：{grp['student_count']}名）】"])
+            for a in grp["students"]:
+                lines.append(
+                    f"・{a['student'].name_kana}（前回: {a['last_staff_name']}）"
+                )
+        else:
+            lines.extend(["", f"■ {grp['staff_name']}（{grp['student_count']}名）"])
+            for a in grp["students"]:
+                if a["reassigned"]:
+                    lines.append(
+                        f"・{a['student'].name_kana} [再割当 / 前回: {a['last_staff_name']}]"
+                    )
+                else:
+                    lines.append(f"・{a['student'].name_kana}")
 
     return send_line_group_message("\n".join(lines))
 

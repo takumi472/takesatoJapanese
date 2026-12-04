@@ -1,5 +1,6 @@
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+import math
 import re
 
 from sqlalchemy.orm import joinedload
@@ -134,6 +135,19 @@ EXCLUDED_ATTENDANCE_NAMES = {
     "管理者次郎",
 }
 
+# 生徒担当割ふりの対象外とするスタッフ（姓・氏名に含まれる場合に対象外）
+EXCLUDED_ASSIGNMENT_NAMES = (
+    "大湯",
+    "仙部",
+)
+
+# スタッフ1人あたりの最大担当生徒数（5人以上にならないように上限4名）
+MAX_STUDENTS_PER_STAFF = 4
+
+# 教室テーブル構成（Table 1〜9 の9テーブル × 各テーブル2スタッフ = 最大18グループ、超過分はReception）
+CLASSROOM_TABLE_COUNT = 9
+STAFF_PER_TABLE = 2
+
 
 def is_excluded_from_attendance(user: User) -> bool:
     """出欠管理・生徒担当割当の対象外アカウントかどうかを判定する。"""
@@ -147,6 +161,23 @@ def is_excluded_from_attendance(user: User) -> bool:
         normalized = re.sub(r"[\s　]+", "", c)
         if normalized in EXCLUDED_ATTENDANCE_NAMES:
             return True
+    return False
+
+
+def is_excluded_from_assignment(user: User) -> bool:
+    """生徒担当割ふりの対象外スタッフ（大湯さん・仙部さん等）かどうかを判定する。"""
+    if not user or is_excluded_from_attendance(user):
+        return True
+    candidates = [
+        user.name or "",
+        get_staff_display_name(user, surname_only=False),
+        get_staff_display_name(user, surname_only=True),
+    ]
+    for c in candidates:
+        normalized = re.sub(r"[\s　]+", "", c)
+        for excluded in EXCLUDED_ASSIGNMENT_NAMES:
+            if excluded in normalized:
+                return True
     return False
 
 
@@ -294,24 +325,26 @@ def sync_unmatched_line_attendance(target_date: date | None = None) -> dict:
     }
 
 
-def get_active_students_for_date(target_date: date) -> list[Student]:
-    """出席管理ページと同様のルールで対象生徒一覧を取得する。"""
+def get_assignment_students_for_date(target_date: date) -> list[Student]:
+    """
+    担当割ふり対象の生徒一覧を取得する。
+    対象日から2ヶ月（60日）以内に学習記録がある生徒のみに絞り込む。
+    """
     threshold_date = target_date - timedelta(days=60)
     recent_ids = {
         r[0]
         for r in db.session.query(LearningRecord.student_id)
-        .filter(LearningRecord.lesson_date >= threshold_date)
+        .filter(
+            LearningRecord.lesson_date >= threshold_date,
+            LearningRecord.lesson_date <= target_date,
+        )
         .all()
     }
-    priority_ids = {s.id for s in Student.query.filter_by(is_priority=True).all()}
-    ordered_ids = {s.id for s in Student.query.filter(Student.display_order > 0).all()}
-
-    target_ids = recent_ids | priority_ids | ordered_ids
-    if not target_ids:
-        target_ids = {s.id for s in Student.query.all()}
+    if not recent_ids:
+        return []
 
     return (
-        Student.query.filter(Student.id.in_(target_ids))
+        Student.query.filter(Student.id.in_(recent_ids))
         .order_by(Student.display_order.asc().nulls_last(), Student.name_kana.asc())
         .all()
     )
@@ -400,8 +433,9 @@ def build_staff_attendance_and_assignments(target_date: date) -> dict:
             }
         )
 
-    # 3. 対象生徒と過去の学習記録（担当履歴）を取得
-    students = get_active_students_for_date(target_date)
+    # 3. 対象生徒（2ヶ月以内に参加した生徒のみ）と過去の学習記録（担当履歴）を取得
+    prev_sunday = target_date - timedelta(days=7)
+    students = get_assignment_students_for_date(target_date)
     student_ids = [s.id for s in students]
 
     records = (
@@ -418,14 +452,22 @@ def build_staff_attendance_and_assignments(target_date: date) -> dict:
     # 生徒ごとの担当履歴を集計:
     # - last_staff_id: 直近の担当スタッフID
     # - last_lesson_date: 直近のレッスン日
+    # - attended_prev_sunday: 前週日曜日（例: 12/6なら11/29）に参加したか
     # - past_staff_stats: {staff_id: {"count": n, "last_date": date}}
     student_last_staff: dict[int, tuple[int, date]] = {}
+    student_last_any_date: dict[int, date] = {}
+    student_attended_prev_sunday: set[int] = set()
     student_past_stats: dict[int, dict[int, dict]] = defaultdict(dict)
 
     for rec in records:
+        sid = rec.student_id
+        if rec.lesson_date == prev_sunday:
+            student_attended_prev_sunday.add(sid)
+        if sid not in student_last_any_date and rec.lesson_date:
+            student_last_any_date[sid] = rec.lesson_date
+
         if rec.staff_id not in staff_by_id:
             continue
-        sid = rec.student_id
         if sid not in student_last_staff:
             student_last_staff[sid] = (rec.staff_id, rec.lesson_date)
 
@@ -442,16 +484,47 @@ def build_staff_attendance_and_assignments(target_date: date) -> dict:
             ):
                 stat["last_date"] = rec.lesson_date
 
+    # 前週日曜日（例: 12/6 なら 11/29）に参加した生徒を最優先に並べ替え、
+    # その後は直近参加日が新しい順 → display_order → カナ順で4名上限枠を優先割当する
+    students.sort(
+        key=lambda s: (
+            0 if s.id in student_attended_prev_sunday else 1,
+            -(
+                student_last_any_date[s.id].toordinal()
+                if s.id in student_last_any_date
+                else 0
+            ),
+            s.display_order if s.display_order is not None else 999999,
+            s.name_kana or "",
+        )
+    )
+
     # 4. 手動保存済みの割当（オーバーライド）を取得
     saved_overrides = {
         a.student_id: a
         for a in StudentAssignment.query.filter_by(lesson_date=target_date).all()
     }
 
-    # 5. 担当負荷バランス計算用カウント（まず確定している担当をカウント）
+    # 担当割ふり対象外スタッフ（大湯さん・仙部さん等）を特定
+    excluded_assignment_ids = {
+        u.id for u in staff_users if is_excluded_from_assignment(u)
+    }
+    assignable_present_ids = present_ids - excluded_assignment_ids
+
+    # スタッフ1人あたりの動的上限: ceil(2ヶ月以内生徒数 / 出席スタッフ数)、ただし絶対上限4名
+    if assignable_present_ids and students:
+        dynamic_cap = min(
+            MAX_STUDENTS_PER_STAFF,
+            max(1, math.ceil(len(students) / len(assignable_present_ids))),
+        )
+    else:
+        dynamic_cap = MAX_STUDENTS_PER_STAFF
+
+    # 5. 担当負荷バランス計算用カウント
     assigned_load: dict[int, int] = defaultdict(int)
     preliminary_assignments: dict[int, dict] = {}
 
+    # 各生徒の基本情報・過去担当候補リストを初期化
     for s in students:
         last_info = student_last_staff.get(s.id)
         last_staff_id = last_info[0] if last_info else None
@@ -461,9 +534,10 @@ def build_staff_attendance_and_assignments(target_date: date) -> dict:
             if last_staff_id in absent_ids
             else ("present" if last_staff_id in present_ids else "unknown")
         )
+        attended_prev = s.id in student_attended_prev_sunday
 
-        # 過去担当スタッフ一覧（前回担当を除く、直近担当日→担当回数順）
-        past_other_staff = [
+        # 過去担当スタッフ一覧（割当対象外を除く、直近担当日→担当回数順）
+        all_past_staff = [
             {
                 "staff_id": st_id,
                 "name": staff_name_map[st_id],
@@ -477,85 +551,112 @@ def build_staff_attendance_and_assignments(target_date: date) -> dict:
                 ),
             }
             for st_id, info in student_past_stats.get(s.id, {}).items()
-            if st_id != last_staff_id
+            if st_id not in excluded_assignment_ids
         ]
-        past_other_staff.sort(
+        all_past_staff.sort(
             key=lambda x: (
                 x["last_date"] or date.min,
                 x["count"],
             ),
             reverse=True,
         )
+        past_other_staff = [
+            p for p in all_past_staff if p["staff_id"] != last_staff_id
+        ]
 
+        preliminary_assignments[s.id] = {
+            "student": s,
+            "attended_prev_sunday": attended_prev,
+            "last_staff_id": last_staff_id,
+            "last_staff_name": staff_name_map.get(last_staff_id, "─") if last_staff_id else "─",
+            "last_lesson_date": last_lesson_date,
+            "last_staff_status": last_staff_status if last_staff_id else "none",
+            "all_past_staff": all_past_staff,
+            "past_other_staff": past_other_staff,
+            "assigned_staff_id": None,
+            "assigned_staff_name": "未割当",
+            "reassigned": False,
+            "is_manual": False,
+            "reason": "",
+        }
+
+    # Pass 0: 手動オーバーライドを最優先で確定
+    for s in students:
+        entry = preliminary_assignments[s.id]
         override = saved_overrides.get(s.id)
         if (
             override
             and override.assigned_staff_id in staff_by_id
             and override.assigned_staff_id not in absent_ids
+            and override.assigned_staff_id not in excluded_assignment_ids
         ):
             assigned_id = override.assigned_staff_id
             assigned_load[assigned_id] += 1
-            preliminary_assignments[s.id] = {
-                "student": s,
-                "last_staff_id": last_staff_id,
-                "last_staff_name": staff_name_map.get(last_staff_id, "─") if last_staff_id else "─",
-                "last_lesson_date": last_lesson_date,
-                "last_staff_status": last_staff_status if last_staff_id else "none",
-                "past_other_staff": past_other_staff,
-                "assigned_staff_id": assigned_id,
-                "assigned_staff_name": staff_name_map[assigned_id],
-                "reassigned": assigned_id != last_staff_id,
-                "is_manual": True,
-                "reason": override.reason or "手動設定",
-            }
-        elif last_staff_id and last_staff_id not in absent_ids:
-            # 前回担当が欠席ではない → そのまま継続
-            assigned_load[last_staff_id] += 1
-            reason = "前回担当" if last_staff_id in present_ids else "前回担当（出欠未回答）"
-            preliminary_assignments[s.id] = {
-                "student": s,
-                "last_staff_id": last_staff_id,
-                "last_staff_name": staff_name_map[last_staff_id],
-                "last_lesson_date": last_lesson_date,
-                "last_staff_status": last_staff_status,
-                "past_other_staff": past_other_staff,
-                "assigned_staff_id": last_staff_id,
-                "assigned_staff_name": staff_name_map[last_staff_id],
-                "reassigned": False,
-                "is_manual": False,
-                "reason": reason,
-            }
-        else:
-            # 再割当が必要（前回担当が欠席、または過去記録なし）
-            preliminary_assignments[s.id] = {
-                "student": s,
-                "last_staff_id": last_staff_id,
-                "last_staff_name": staff_name_map.get(last_staff_id, "─") if last_staff_id else "─",
-                "last_lesson_date": last_lesson_date,
-                "last_staff_status": last_staff_status if last_staff_id else "none",
-                "past_other_staff": past_other_staff,
-                "assigned_staff_id": None,
-                "assigned_staff_name": "未割当",
-                "reassigned": False,
-                "is_manual": False,
-                "reason": "過去記録なし" if not last_staff_id else "",
-            }
+            entry["assigned_staff_id"] = assigned_id
+            entry["assigned_staff_name"] = staff_name_map[assigned_id]
+            entry["reassigned"] = assigned_id != entry["last_staff_id"]
+            entry["is_manual"] = True
+            entry["reason"] = override.reason or "手動設定"
 
-    # 6. 前回担当が欠席の生徒を、過去に担当した別スタッフ優先で自動再割当
+    # ルール1: 先週（前週日曜日）来た生徒は、先週担当スタッフが出席かつ上限未満ならそのまま継続
+    for s in students:
+        entry = preliminary_assignments[s.id]
+        if entry["assigned_staff_id"] is not None:
+            continue
+        last_sid = entry["last_staff_id"]
+        if not last_sid or last_sid in absent_ids or last_sid in excluded_assignment_ids:
+            continue
+
+        # 出席スタッフが登録されている場合は「出席」のみ対象、まだ誰も出欠未登録なら未回答も許容
+        is_eligible_prev = (
+            (last_sid in assignable_present_ids)
+            if assignable_present_ids
+            else True
+        )
+        if (
+            entry["attended_prev_sunday"]
+            and is_eligible_prev
+            and assigned_load[last_sid] < dynamic_cap
+        ):
+            assigned_load[last_sid] += 1
+            entry["assigned_staff_id"] = last_sid
+            entry["assigned_staff_name"] = staff_name_map[last_sid]
+            entry["reassigned"] = False
+            entry["reason"] = (
+                "先週担当継続"
+                if last_sid in present_ids
+                else "先週担当継続（出欠未回答）"
+            )
+
+    # ルール2: 先週担当がない（先週未参加・先週担当が欠席/上限到達）場合、
+    #          過去に担当したことがあるスタッフへ人数が平等になるよう（最少人数優先）割当
     reassigned_count = 0
     unassigned_absent_count = 0
 
     for s in students:
         entry = preliminary_assignments[s.id]
-        if entry["assigned_staff_id"] is not None or not entry["last_staff_id"]:
+        if entry["assigned_staff_id"] is not None:
             continue
 
-        past_candidates = entry["past_other_staff"]
+        past_candidates = entry["all_past_staff"]
 
-        # 優先順位1: 過去にこの生徒を担当し、かつ今回「出席」のスタッフ（担当生徒数が少ない順→最近/回数優先）
-        present_past = [c for c in past_candidates if c["status"] == "present"]
-        # 優先順位2: 過去にこの生徒を担当し、かつ欠席ではない（未回答）スタッフ
-        non_absent_past = [c for c in past_candidates if c["status"] != "absent"]
+        # 優先A: 過去担当かつ「出席」かつ上限未満（担当人数が最少の人を優先 → 直近/回数）
+        present_past = [
+            c
+            for c in past_candidates
+            if c["status"] == "present" and assigned_load[c["staff_id"]] < dynamic_cap
+        ]
+        # 優先B: 出席者がまだ誰も登録されていない場合のフォールバック（欠席以外の過去担当）
+        non_absent_past = (
+            [
+                c
+                for c in past_candidates
+                if c["status"] != "absent"
+                and assigned_load[c["staff_id"]] < dynamic_cap
+            ]
+            if not assignable_present_ids
+            else []
+        )
 
         chosen_id = None
         reason = ""
@@ -569,7 +670,10 @@ def build_staff_attendance_and_assignments(target_date: date) -> dict:
                 )
             )
             chosen_id = present_past[0]["staff_id"]
-            reason = f"過去担当から自動再割当（過去{present_past[0]['count']}回・出席）"
+            if chosen_id == entry["last_staff_id"]:
+                reason = f"過去担当継続（過去{present_past[0]['count']}回・出席）"
+            else:
+                reason = f"過去担当から自動割当（過去{present_past[0]['count']}回・出席）"
         elif non_absent_past:
             non_absent_past.sort(
                 key=lambda c: (
@@ -579,27 +683,121 @@ def build_staff_attendance_and_assignments(target_date: date) -> dict:
                 )
             )
             chosen_id = non_absent_past[0]["staff_id"]
-            reason = f"過去担当から自動再割当（過去{non_absent_past[0]['count']}回・出欠未回答）"
-        elif present_ids:
-            # 優先順位3: 過去担当に空きがない場合、今回出席スタッフの中から担当数が最少の人を割当
-            best_present_id = min(present_ids, key=lambda sid: (assigned_load[sid], sid))
-            chosen_id = best_present_id
-            reason = "出席スタッフから自動再割当（過去担当なし）"
-        else:
-            reason = "割当可能なスタッフなし（要手動確認）"
-            unassigned_absent_count += 1
+            if chosen_id == entry["last_staff_id"]:
+                reason = "前回担当（出欠未回答）"
+            else:
+                reason = f"過去担当から自動割当（過去{non_absent_past[0]['count']}回・出欠未回答）"
 
         if chosen_id is not None:
             assigned_load[chosen_id] += 1
             entry["assigned_staff_id"] = chosen_id
             entry["assigned_staff_name"] = staff_name_map[chosen_id]
-            entry["reassigned"] = True
+            entry["reassigned"] = chosen_id != entry["last_staff_id"]
             entry["reason"] = reason
-            reassigned_count += 1
+            if entry["reassigned"]:
+                reassigned_count += 1
+
+    # ルール3: 過去担当に空きがない残りの生徒を、出席スタッフ間で平等（最少人数順・上限以内）に割当
+    for s in students:
+        entry = preliminary_assignments[s.id]
+        if entry["assigned_staff_id"] is not None:
+            continue
+
+        available_present_under_cap = [
+            sid
+            for sid in assignable_present_ids
+            if assigned_load[sid] < dynamic_cap
+        ]
+        if available_present_under_cap:
+            best_present_id = min(
+                available_present_under_cap, key=lambda sid: (assigned_load[sid], sid)
+            )
+            assigned_load[best_present_id] += 1
+            entry["assigned_staff_id"] = best_present_id
+            entry["assigned_staff_name"] = staff_name_map[best_present_id]
+            entry["reassigned"] = best_present_id != entry["last_staff_id"]
+            entry["reason"] = f"出席スタッフへ均等割当（上限{dynamic_cap}名）"
+            if entry["reassigned"]:
+                reassigned_count += 1
         else:
-            entry["reason"] = reason
+            entry["reason"] = f"割当可能なスタッフなし（上限{dynamic_cap}名・要手動確認）"
+            unassigned_absent_count += 1
 
     assignments = [preliminary_assignments[s.id] for s in students]
+
+    # 7. スタッフごとに生徒をグループ化（出席スタッフ→未回答スタッフ順、未割当は一番下に表示）
+    grouped_map: dict[int | None, list[dict]] = defaultdict(list)
+    for item in assignments:
+        grouped_map[item["assigned_staff_id"]].append(item)
+
+    staff_groups = []
+
+    status_rank = {"present": 0, "unknown": 1, "absent": 2}
+    assigned_staff_ids = [sid for sid in grouped_map.keys() if sid is not None]
+    assigned_staff_ids.sort(
+        key=lambda sid: (
+            status_rank.get(
+                "present"
+                if sid in present_ids
+                else ("absent" if sid in absent_ids else "unknown"),
+                1,
+            ),
+            -len(grouped_map[sid]),
+            staff_name_map.get(sid, ""),
+        )
+    )
+
+    for sid in assigned_staff_ids:
+        items = grouped_map[sid]
+        st_status = (
+            "present"
+            if sid in present_ids
+            else ("absent" if sid in absent_ids else "unknown")
+        )
+        staff_groups.append(
+            {
+                "staff_id": sid,
+                "staff_name": staff_name_map[sid],
+                "status": st_status,
+                "students": items,
+                "student_count": len(items),
+                "max_cap": dynamic_cap,
+                "has_reassigned": any(i["reassigned"] for i in items),
+            }
+        )
+
+    if grouped_map.get(None):
+        staff_groups.append(
+            {
+                "staff_id": None,
+                "staff_name": "未割当（要手動確認）",
+                "status": "unassigned",
+                "students": grouped_map[None],
+                "student_count": len(grouped_map[None]),
+                "max_cap": dynamic_cap,
+                "has_reassigned": True,
+            }
+        )
+
+    # 8. 教室テーブル配置（Table 1〜9：各テーブル左右にスタッフ2名、超過分はReceptionへ）
+    assigned_only_groups = [g for g in staff_groups if g["staff_id"] is not None]
+    unassigned_group = next((g for g in staff_groups if g["staff_id"] is None), None)
+
+    max_table_slots = CLASSROOM_TABLE_COUNT * STAFF_PER_TABLE
+    main_groups = assigned_only_groups[:max_table_slots]
+    reception_groups = assigned_only_groups[max_table_slots:]
+
+    classroom_tables = []
+    for idx in range(CLASSROOM_TABLE_COUNT):
+        left_idx = idx * STAFF_PER_TABLE
+        right_idx = left_idx + 1
+        classroom_tables.append(
+            {
+                "table_no": idx + 1,
+                "left": main_groups[left_idx] if left_idx < len(main_groups) else None,
+                "right": main_groups[right_idx] if right_idx < len(main_groups) else None,
+            }
+        )
 
     return {
         "target_date": target_date,
@@ -607,6 +805,11 @@ def build_staff_attendance_and_assignments(target_date: date) -> dict:
         "monthly_date_counts": monthly_date_counts,
         "staff_attendance_list": staff_attendance_list,
         "assignments": assignments,
+        "staff_groups": staff_groups,
+        "classroom_tables": classroom_tables,
+        "reception_groups": reception_groups,
+        "unassigned_group": unassigned_group,
+        "max_students_per_staff": dynamic_cap,
         "summary": {
             "total_staff": len(staff_users),
             "present_count": len(present_ids),
@@ -627,5 +830,6 @@ def build_staff_attendance_and_assignments(target_date: date) -> dict:
                 ),
             }
             for u in staff_users
+            if u.id not in excluded_assignment_ids
         ],
     }

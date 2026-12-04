@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ target_date.strftime('%Y年%m月%d日') }} 生徒自動割ふり - 武里日本語教室</title>
+    <title>{{ target_date.strftime('%Y年%m月%d日') }} 教室テーブル配置（自動割ふり） - 武里日本語教室</title>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/icon-192.png') }}?v=1">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
@@ -13,7 +13,7 @@
             font-family: 'Helvetica Neue', Arial, sans-serif;
         }
         .main-container {
-            max-width: 1200px;
+            max-width: 1320px;
             margin: 24px auto 60px auto;
             padding: 0 15px;
         }
@@ -21,77 +21,245 @@
             background-color: #fff;
             border-top: 8px solid #673ab7;
             border-radius: 8px;
-            padding: 24px;
-            margin-bottom: 20px;
+            padding: 20px 24px;
+            margin-bottom: 18px;
             box-shadow: 0 2px 4px rgba(0,0,0,0.05);
         }
         .section-card {
             background-color: #fff;
             border-radius: 8px;
-            padding: 20px 24px;
-            margin-bottom: 24px;
+            padding: 16px 20px;
+            margin-bottom: 18px;
             box-shadow: 0 2px 4px rgba(0,0,0,0.05);
         }
         .stat-card {
             background: #fff;
             border-radius: 8px;
-            padding: 14px 12px;
+            padding: 12px 10px;
             box-shadow: 0 2px 4px rgba(0,0,0,0.05);
             text-align: center;
             height: 100%;
         }
         .stat-value {
-            font-size: 1.65rem;
+            font-size: 1.55rem;
             font-weight: 700;
             line-height: 1.2;
         }
         .stat-label {
-            font-size: 0.82rem;
+            font-size: 0.8rem;
             color: #6c757d;
             margin-top: 2px;
         }
-        .reassigned-row {
-            background-color: #fff8e1 !important;
+
+        /* 教室テーブル配置 (Table 1〜9: 各テーブル左右2スタッフ × 各4行) */
+        .table-label {
+            font-weight: 700;
+            font-size: 0.92rem;
+            color: #343a40;
+            margin-bottom: 4px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
         }
-        .unassigned-row {
-            background-color: #fdecea !important;
+        .classroom-table-box {
+            background: #ffffff;
+            border: 2px solid #212529;
+            border-radius: 4px;
+            overflow: hidden;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.06);
         }
-        .past-staff-pill {
-            display: inline-block;
-            font-size: 0.78rem;
-            padding: 2px 8px;
-            border-radius: 999px;
-            margin: 2px 3px 2px 0;
-            border: 1px solid #dee2e6;
+        .table-two-cols {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+        }
+        .staff-half-col {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+        .staff-half-col.left-col {
+            border-right: 2px solid #212529;
+        }
+        .staff-col-header {
+            background: #f3eeff;
+            border-bottom: 2px solid #212529;
+            padding: 6px 8px;
+            height: 48px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+        }
+        .staff-col-header.is-empty-staff {
             background: #f8f9fa;
+            color: #adb5bd;
+            align-items: center;
         }
-        .past-staff-pill.is-present {
-            background: #e8f5e9;
-            border-color: #a5d6a7;
-            color: #1b5e20;
+        .staff-col-name {
+            font-weight: 700;
+            font-size: 0.84rem;
+            color: #212529;
+            line-height: 1.2;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
-        .past-staff-pill.is-absent {
-            background: #ffebee;
-            border-color: #ef9a9a;
-            color: #b71c1c;
-            text-decoration: line-through;
+        .staff-col-sub {
+            font-size: 0.68rem;
+            margin-top: 2px;
+            display: flex;
+            align-items: center;
+            gap: 4px;
         }
-        .mobile-student-card {
-            border: 1px solid #e9ecef;
-            border-left: 4px solid #673ab7;
-            border-radius: 8px;
-            padding: 14px;
-            margin-bottom: 12px;
-            background: #fff;
+        .seat-row {
+            padding: 6px 8px;
+            height: 68px;
+            border-bottom: 1px solid #adb5bd;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            background: #ffffff;
+            overflow: hidden;
         }
-        .mobile-student-card.is-reassigned {
-            border-left-color: #ffc107;
-            background: #fffdf4;
+        body.edit-mode .seat-row {
+            height: auto;
+            min-height: 92px;
+            overflow: visible;
         }
-        .mobile-student-card.is-unassigned {
-            border-left-color: #dc3545;
-            background: #fff8f8;
+        .seat-row:last-child {
+            border-bottom: none;
         }
+        .seat-row.is-reassigned {
+            background-color: #fff8e1;
+        }
+        .seat-row.is-empty {
+            background-color: #fcfcfd;
+            color: #dee2e6;
+            font-size: 0.72rem;
+            align-items: center;
+        }
+        .seat-name {
+            font-weight: 700;
+            font-size: 0.82rem;
+            color: #212529;
+            line-height: 1.25;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .seat-meta {
+            font-size: 0.68rem;
+            color: #6c757d;
+            line-height: 1.25;
+            margin-top: 2px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .seat-badges {
+            margin-top: 3px;
+            height: 17px;
+            display: flex;
+            flex-wrap: nowrap;
+            align-items: center;
+            gap: 3px;
+            overflow: hidden;
+        }
+        .seat-badges .badge {
+            font-size: 0.6rem;
+            padding: 2px 5px;
+            line-height: 1.1;
+            white-space: nowrap;
+        }
+        .seat-edit-form {
+            display: none;
+            margin-top: 4px;
+            padding-top: 4px;
+            border-top: 1px dashed #dee2e6;
+        }
+        body.edit-mode .seat-edit-form {
+            display: flex;
+        }
+
+        /* Reception エリア（テーブル9台を超えたスタッフグループ） */
+        .reception-section {
+            margin-top: 28px;
+        }
+        .reception-box {
+            background: #ffffff;
+            border: 2px solid #212529;
+            border-radius: 4px;
+            overflow: hidden;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.06);
+        }
+        .reception-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+        }
+        .reception-slot {
+            border-right: 1px solid #adb5bd;
+            border-bottom: 1px solid #adb5bd;
+            min-height: 80px;
+            display: flex;
+            flex-direction: column;
+        }
+        .reception-slot:nth-child(4n) {
+            border-right: none;
+        }
+        .reception-label-bottom {
+            margin-top: 6px;
+            font-weight: 700;
+            font-size: 0.95rem;
+            color: #212529;
+        }
+
+        /* 最下部：未割当（要手動確認） */
+        .unassigned-strip-box {
+            background: #ffffff;
+            border: 2px solid #dc3545;
+            border-radius: 6px;
+            overflow: hidden;
+            margin-top: 24px;
+            box-shadow: 0 2px 6px rgba(220,53,69,0.08);
+        }
+        .unassigned-strip-header {
+            background: #f8d7da;
+            color: #842029;
+            border-bottom: 2px solid #dc3545;
+            padding: 8px 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-weight: 700;
+        }
+        .unassigned-strip-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+        }
+        .unassigned-cell {
+            padding: 10px 12px;
+            border-right: 1px solid #f1aeb5;
+            border-bottom: 1px solid #f1aeb5;
+            background: #fffafa;
+        }
+        .unassigned-cell:nth-child(4n) {
+            border-right: none;
+        }
+
+        @media (max-width: 991.98px) {
+            .reception-grid,
+            .unassigned-strip-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+            .reception-slot:nth-child(4n),
+            .unassigned-cell:nth-child(4n) {
+                border-right: 1px solid #adb5bd;
+            }
+            .reception-slot:nth-child(2n),
+            .unassigned-cell:nth-child(2n) {
+                border-right: none;
+            }
+        }
+
         @media (max-width: 767.98px) {
             .main-container {
                 margin: 10px auto 36px auto;
@@ -102,13 +270,7 @@
                 margin-bottom: 14px;
             }
             .page-header h1 {
-                font-size: 1.12rem;
-            }
-            .stat-value {
-                font-size: 1.45rem;
-            }
-            .stat-label {
-                font-size: 0.76rem;
+                font-size: 1.1rem;
             }
             input, select {
                 font-size: 16px !important;
@@ -116,8 +278,7 @@
             .date-nav-wrap,
             .action-wrap,
             .action-wrap form,
-            .action-wrap button,
-            .action-wrap a {
+            .action-wrap button {
                 width: 100%;
             }
             .date-nav-inner {
@@ -129,31 +290,137 @@
             .date-nav-inner form {
                 flex: 1 1 auto;
             }
+            .reception-grid,
+            .unassigned-strip-grid {
+                grid-template-columns: 1fr;
+            }
+            .reception-slot,
+            .unassigned-cell {
+                border-right: none !important;
+            }
+        }
+
+        @media print {
+            body {
+                background: #fff !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+            .main-container {
+                max-width: 100% !important;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+            .page-header {
+                border: none !important;
+                box-shadow: none !important;
+                padding: 0 0 8px 0 !important;
+                margin-bottom: 12px !important;
+                border-bottom: 2px solid #212529 !important;
+            }
+            .classroom-table-box,
+            .reception-box {
+                break-inside: avoid;
+                box-shadow: none !important;
+            }
+            .row-cols-xl-3 > * {
+                width: 33.3333% !important;
+                flex: 0 0 33.3333% !important;
+            }
         }
     </style>
 </head>
 <body>
+
+{% macro render_staff_column(grp, side_class) %}
+<div class="staff-half-col {{ side_class }}">
+    {% if grp %}
+        <div class="staff-col-header">
+            <div class="staff-col-name" title="{{ grp.staff_name }}">{{ grp.staff_name }}</div>
+            <div class="staff-col-sub">
+                {% if grp.status == 'present' %}
+                    <span class="badge bg-success" style="font-size: 0.6rem;">出席</span>
+                {% elif grp.status == 'unknown' %}
+                    <span class="badge bg-secondary-subtle text-secondary border" style="font-size: 0.6rem;">未回答</span>
+                {% endif %}
+                <span class="badge {{ 'bg-warning text-dark' if grp.student_count >= grp.max_cap else 'bg-primary' }}" style="font-size: 0.6rem;">
+                    {{ grp.student_count }}/{{ grp.max_cap }}名
+                </span>
+            </div>
+        </div>
+        {% for seat_idx in range(4) %}
+            {% if seat_idx < grp.students | length %}
+                {% set item = grp.students[seat_idx] %}
+                <div class="seat-row {% if item.reassigned %}is-reassigned{% endif %}">
+                    <div class="seat-name">{{ item.student.name_kana }}</div>
+                    <div class="seat-meta">{{ item.student.country_of_origin }}/{{ item.student.jlpt_level }}</div>
+                    <div class="seat-badges">
+                        {% if item.attended_prev_sunday %}
+                            <span class="badge bg-success-subtle text-success border border-success-subtle">{{ prev_sunday.month }}/{{ prev_sunday.day }}</span>
+                        {% endif %}
+                        {% if item.reassigned %}
+                            <span class="badge bg-warning text-dark" title="{{ item.reason }}">再割当</span>
+                        {% endif %}
+                        {% if item.is_manual %}
+                            <span class="badge bg-info text-dark">手動</span>
+                        {% endif %}
+                    </div>
+                    {% if current_user.role == 'admin' %}
+                    <form method="POST" action="{{ url_for('staff.update_student_assignment') }}" class="seat-edit-form gap-1 mb-0 no-print">
+                        <input type="hidden" name="date" value="{{ target_date.strftime('%Y-%m-%d') }}">
+                        <input type="hidden" name="student_id" value="{{ item.student.id }}">
+                        <select name="assigned_staff_id" class="form-select form-select-sm" style="font-size: 0.7rem; padding: 1px 4px;">
+                            <option value="auto" {% if not item.is_manual %}selected{% endif %}>自動</option>
+                            {% for opt in available_staff_options %}
+                            <option value="{{ opt.id }}" {% if item.is_manual and item.assigned_staff_id == opt.id %}selected{% endif %}>
+                                {{ opt.name }}{% if opt.status == 'present' %}(出){% elif opt.status == 'absent' %}(欠){% endif %}
+                            </option>
+                            {% endfor %}
+                        </select>
+                        <button type="submit" class="btn btn-sm btn-outline-primary px-1 py-0" style="font-size: 0.68rem;">保存</button>
+                    </form>
+                    {% endif %}
+                </div>
+            {% else %}
+                <div class="seat-row is-empty">─</div>
+            {% endif %}
+        {% endfor %}
+    {% else %}
+        <div class="staff-col-header is-empty-staff">
+            <span style="font-size: 0.75rem;">空き枠</span>
+        </div>
+        {% for _ in range(4) %}
+            <div class="seat-row is-empty">─</div>
+        {% endfor %}
+    {% endif %}
+</div>
+{% endmacro %}
 
 <div class="main-container">
     <!-- ヘッダー -->
     <div class="page-header d-flex justify-content-between align-items-center flex-wrap gap-3">
         <div>
             <div class="d-flex align-items-center gap-2">
-                <a href="{{ url_for('auth.dashboard') }}" class="btn btn-outline-secondary btn-sm flex-shrink-0" title="ダッシュボードへ">
+                <a href="{{ url_for('auth.dashboard') }}" class="btn btn-outline-secondary btn-sm flex-shrink-0 no-print" title="ダッシュボードへ">
                     <i class="bi bi-house-door-fill"></i>
                 </a>
-                <h1 class="h4 mb-0 fw-bold">生徒自動担当割ふり</h1>
+                <h1 class="h4 mb-0 fw-bold">教室テーブル配置（Table 1〜9 ＋ Reception）</h1>
             </div>
             <div class="mt-1 small text-muted">
                 対象日: <strong>{{ target_date.strftime('%Y年%m月%d日') }}（日）</strong>
-                ｜ 欠席スタッフの生徒を過去担当スタッフへ自動再割当します
+                ｜ 1人上限: <strong>{{ max_students_per_staff }}名</strong>（生徒{{ summary.total_students }}名 ÷ 出席スタッフ・最大4名）
+                ｜ ①先週({{ prev_sunday.month }}/{{ prev_sunday.day }})継続 → ②過去担当 → ③均等割当
             </div>
         </div>
 
-        <div class="date-nav-wrap d-flex align-items-center gap-2 flex-wrap">
+        <div class="date-nav-wrap d-flex align-items-center gap-2 flex-wrap no-print">
             <a href="{{ url_for('staff.staff_attendance', date=target_date.strftime('%Y-%m-%d')) }}" class="btn btn-sm btn-outline-secondary text-nowrap">
                 <i class="bi bi-calendar3 me-1"></i> スタッフ出欠一覧へ
             </a>
+            <button type="button" class="btn btn-sm btn-outline-dark text-nowrap" onclick="window.print()">
+                <i class="bi bi-printer me-1"></i> 印刷
+            </button>
             <div class="date-nav-inner d-flex align-items-center gap-1">
                 <a href="{{ url_for('staff.student_assignments', date=prev_sunday.strftime('%Y-%m-%d')) }}" class="btn btn-sm btn-outline-secondary text-nowrap">
                     <i class="bi bi-chevron-left"></i> 前週
@@ -172,7 +439,7 @@
     {% with messages = get_flashed_messages(with_categories=true) %}
         {% if messages %}
             {% for category, message in messages %}
-                <div class="alert alert-{{ category }} alert-dismissible fade show shadow-sm" role="alert">
+                <div class="alert alert-{{ category }} alert-dismissible fade show shadow-sm no-print" role="alert">
                     {{ message }}
                     <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                 </div>
@@ -181,7 +448,7 @@
     {% endwith %}
 
     <!-- サマリーカード -->
-    <div class="row g-2 g-md-3 mb-3 mb-md-4">
+    <div class="row g-2 g-md-3 mb-3 no-print">
         <div class="col-6 col-md-3">
             <div class="stat-card border-start border-4 border-success">
                 <div class="stat-value text-success">{{ summary.present_count }}</div>
@@ -208,212 +475,131 @@
         </div>
     </div>
 
-    <!-- LINE共有バー（管理者のみ） -->
-    {% if current_user.role == 'admin' %}
-    <div class="section-card d-flex justify-content-between align-items-center flex-wrap gap-2 py-3">
-        <div class="small text-muted">
-            <i class="bi bi-chat-dots-fill text-success me-1"></i>
-            <strong>LINEグループ共有:</strong>
-            {{ target_date.month }}/{{ target_date.day }} の担当割当（欠席時の再割当含む）をLINEグループへ投稿できます。
-            {% if not line_configured %}
-                <span class="badge bg-warning text-dark ms-1">LINE未設定</span>
-            {% endif %}
+    <!-- 操作バー -->
+    <div class="section-card d-flex justify-content-between align-items-center flex-wrap gap-2 py-3 no-print">
+        <div class="btn-group btn-group-sm flex-wrap" role="group">
+            {% for d in month_sundays %}
+            <a href="{{ url_for('staff.student_assignments', date=d.strftime('%Y-%m-%d')) }}"
+               class="btn {{ 'btn-primary' if d == target_date else 'btn-outline-primary' }}">
+                {{ d.month }}/{{ d.day }}（日）
+            </a>
+            {% endfor %}
         </div>
-        <div class="action-wrap d-flex flex-column flex-md-row gap-2">
+
+        {% if current_user.role == 'admin' %}
+        <div class="action-wrap d-flex flex-column flex-md-row align-items-center gap-2">
+            <button type="button" id="toggleEditBtn" class="btn btn-sm btn-outline-secondary text-nowrap" onclick="toggleEditMode()">
+                <i class="bi bi-pencil-square me-1"></i> 手動変更モード
+            </button>
             <form method="POST" action="{{ url_for('staff.share_line_assignments') }}" class="mb-0">
                 <input type="hidden" name="date" value="{{ target_date.strftime('%Y-%m-%d') }}">
-                <button type="submit" class="btn btn-sm btn-primary" {% if not line_configured %}disabled{% endif %}>
-                    <i class="bi bi-share-fill me-1"></i> 担当割当をLINEグループに共有
+                <button type="submit" class="btn btn-sm btn-primary text-nowrap" {% if not line_configured %}disabled{% endif %}>
+                    <i class="bi bi-share-fill me-1"></i> 担当割当をLINE共有
                 </button>
             </form>
         </div>
+        {% endif %}
     </div>
-    {% endif %}
 
-    <!-- 生徒担当割当一覧 -->
-    <div class="section-card">
-        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-            <div>
-                <h2 class="h5 mb-0 fw-bold">
-                    <i class="bi bi-arrow-left-right text-primary me-1"></i>
-                    {{ target_date.month }}月{{ target_date.day }}日（日） 担当一覧（{{ summary.total_students }}名）
-                </h2>
-                <div class="small text-muted mt-1">
-                    前回担当が<strong>欠席</strong>の場合、<strong>過去に担当した別スタッフ</strong>（出席優先・担当数の少ない順）へ自動再割当します。
+    <!-- Table 1 〜 Table 9（3列 × 3行、各テーブル左右にスタッフ2名グループ） -->
+    <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-4">
+        {% for tbl in classroom_tables %}
+        <div class="col">
+            <div class="table-label">
+                <span>Table {{ tbl.table_no }}</span>
+                <span class="small text-muted fw-normal">
+                    {{ (tbl.left.student_count if tbl.left else 0) + (tbl.right.student_count if tbl.right else 0) }}名
+                </span>
+            </div>
+            <div class="classroom-table-box">
+                <div class="table-two-cols">
+                    {{ render_staff_column(tbl.left, 'left-col') }}
+                    {{ render_staff_column(tbl.right, 'right-col') }}
                 </div>
             </div>
-            <div class="btn-group btn-group-sm flex-wrap" role="group">
-                {% for d in month_sundays %}
-                <a href="{{ url_for('staff.student_assignments', date=d.strftime('%Y-%m-%d')) }}"
-                   class="btn {{ 'btn-primary' if d == target_date else 'btn-outline-primary' }}">
-                    {{ d.month }}/{{ d.day }}
-                </a>
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- Reception（テーブル1〜9に入りきらないスタッフグループ） -->
+    <div class="reception-section">
+        <div class="reception-box">
+            <div class="reception-grid">
+                {% set rec_slots = [4, reception_groups | length] | max %}
+                {% for idx in range(rec_slots) %}
+                <div class="reception-slot">
+                    {% if idx < reception_groups | length %}
+                        {{ render_staff_column(reception_groups[idx], '') }}
+                    {% else %}
+                        <div class="p-3 text-center text-muted small my-auto">─</div>
+                    {% endif %}
+                </div>
                 {% endfor %}
             </div>
         </div>
-
-        <!-- デスクトップ表示 -->
-        <div class="d-none d-md-block table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="table-light">
-                    <tr>
-                        <th>生徒名</th>
-                        <th>前回担当</th>
-                        <th>過去に担当したスタッフ</th>
-                        <th>今回の担当</th>
-                        <th>割当理由</th>
-                        {% if current_user.role == 'admin' %}
-                        <th style="min-width: 190px;">手動調整</th>
-                        {% endif %}
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for item in assignments %}
-                    <tr class="{% if item.last_staff_status == 'absent' and not item.assigned_staff_id %}unassigned-row{% elif item.reassigned %}reassigned-row{% endif %}">
-                        <td>
-                            <div class="fw-semibold">{{ item.student.name_kana }}</div>
-                            <div class="small text-muted">{{ item.student.country_of_origin }} / {{ item.student.jlpt_level }}</div>
-                        </td>
-                        <td>
-                            <div>
-                                {{ item.last_staff_name }}
-                                {% if item.last_staff_status == 'absent' %}
-                                    <span class="badge bg-danger ms-1">欠席</span>
-                                {% elif item.last_staff_status == 'present' %}
-                                    <span class="badge bg-success ms-1">出席</span>
-                                {% endif %}
-                            </div>
-                            {% if item.last_lesson_date %}
-                            <div class="small text-muted">{{ item.last_lesson_date.strftime('%m/%d') }}</div>
-                            {% endif %}
-                        </td>
-                        <td>
-                            {% if item.past_other_staff %}
-                                {% for ps in item.past_other_staff %}
-                                <span class="past-staff-pill {% if ps.status == 'present' %}is-present{% elif ps.status == 'absent' %}is-absent{% endif %}">
-                                    {{ ps.short_name }} ({{ ps.count }}回)
-                                </span>
-                                {% endfor %}
-                            {% else %}
-                                <span class="small text-muted">なし</span>
-                            {% endif %}
-                        </td>
-                        <td>
-                            {% if item.assigned_staff_id %}
-                                <span class="fw-bold {% if item.reassigned %}text-warning-emphasis{% else %}text-dark{% endif %}">
-                                    {{ item.assigned_staff_name }}
-                                </span>
-                                {% if item.reassigned %}
-                                    <span class="badge bg-warning text-dark ms-1">再割当</span>
-                                {% endif %}
-                            {% else %}
-                                <span class="badge bg-danger">未割当</span>
-                            {% endif %}
-                        </td>
-                        <td class="small text-muted">{{ item.reason }}</td>
-                        {% if current_user.role == 'admin' %}
-                        <td>
-                            <form method="POST" action="{{ url_for('staff.update_student_assignment') }}" class="d-flex gap-1 mb-0">
-                                <input type="hidden" name="date" value="{{ target_date.strftime('%Y-%m-%d') }}">
-                                <input type="hidden" name="student_id" value="{{ item.student.id }}">
-                                <select name="assigned_staff_id" class="form-select form-select-sm">
-                                    <option value="auto" {% if not item.is_manual %}selected{% endif %}>自動割当</option>
-                                    {% for opt in available_staff_options %}
-                                    <option value="{{ opt.id }}" {% if item.is_manual and item.assigned_staff_id == opt.id %}selected{% endif %}>
-                                        {{ opt.name }}{% if opt.status == 'present' %}（出席）{% elif opt.status == 'absent' %}（欠席）{% endif %}
-                                    </option>
-                                    {% endfor %}
-                                </select>
-                                <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap">保存</button>
-                            </form>
-                        </td>
-                        {% endif %}
-                    </tr>
-                    {% else %}
-                    <tr>
-                        <td colspan="6" class="text-center text-muted py-4">対象の生徒がいません。</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+        <div class="reception-label-bottom">
+            Reception{% if reception_groups %} <span class="badge bg-info text-dark ms-1">{{ reception_groups | length }}グループ</span>{% endif %}
         </div>
+    </div>
 
-        <!-- モバイル表示 -->
-        <div class="d-md-none">
-            {% for item in assignments %}
-            <div class="mobile-student-card {% if item.last_staff_status == 'absent' and not item.assigned_staff_id %}is-unassigned{% elif item.reassigned %}is-reassigned{% endif %}">
-                <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
-                    <div>
-                        <div class="fw-bold">{{ item.student.name_kana }}</div>
-                        <div class="small text-muted">{{ item.student.country_of_origin }} / {{ item.student.jlpt_level }}</div>
-                    </div>
-                    <div class="text-end">
-                        {% if item.assigned_staff_id %}
-                            <span class="fw-bold {% if item.reassigned %}text-warning-emphasis{% else %}text-dark{% endif %}">
-                                {{ item.assigned_staff_name }}
-                            </span>
-                            {% if item.reassigned %}
-                                <div><span class="badge bg-warning text-dark">再割当</span></div>
-                            {% endif %}
-                        {% else %}
-                            <span class="badge bg-danger">未割当</span>
-                        {% endif %}
-                    </div>
-                </div>
-
-                <div class="small mb-1">
-                    <span class="text-muted">前回担当:</span>
-                    <strong>{{ item.last_staff_name }}</strong>
-                    {% if item.last_staff_status == 'absent' %}
-                        <span class="badge bg-danger ms-1">欠席</span>
-                    {% elif item.last_staff_status == 'present' %}
-                        <span class="badge bg-success ms-1">出席</span>
-                    {% endif %}
-                    {% if item.last_lesson_date %}
-                        <span class="text-muted ms-1">({{ item.last_lesson_date.strftime('%m/%d') }})</span>
+    <!-- 一番下：未割当（要手動確認） -->
+    {% if unassigned_group %}
+    <div class="unassigned-strip-box">
+        <div class="unassigned-strip-header">
+            <div>
+                <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                未割当（要手動確認）
+            </div>
+            <span class="badge bg-danger">{{ unassigned_group.student_count }}名</span>
+        </div>
+        <div class="unassigned-strip-grid">
+            {% for item in unassigned_group.students %}
+            <div class="unassigned-cell">
+                <div class="seat-name">{{ item.student.name_kana }}</div>
+                <div class="seat-meta">
+                    {{ item.student.country_of_origin }} / {{ item.student.jlpt_level }}
+                    {% if item.last_staff_name != '─' %}
+                        ｜ 前回: {{ item.last_staff_name }}
                     {% endif %}
                 </div>
-
-                <div class="small mb-2">
-                    <span class="text-muted">過去担当:</span>
-                    {% if item.past_other_staff %}
-                        {% for ps in item.past_other_staff %}
-                        <span class="past-staff-pill {% if ps.status == 'present' %}is-present{% elif ps.status == 'absent' %}is-absent{% endif %}">
-                            {{ ps.short_name }} ({{ ps.count }}回)
-                        </span>
-                        {% endfor %}
-                    {% else %}
-                        <span class="text-muted">なし</span>
-                    {% endif %}
-                </div>
-
-                <div class="small text-muted mb-2">
-                    <i class="bi bi-info-circle me-1"></i>{{ item.reason }}
-                </div>
-
+                <div class="seat-meta text-danger mt-1">{{ item.reason }}</div>
                 {% if current_user.role == 'admin' %}
-                <form method="POST" action="{{ url_for('staff.update_student_assignment') }}" class="d-flex gap-2 mb-0 pt-2 border-top">
+                <form method="POST" action="{{ url_for('staff.update_student_assignment') }}" class="d-flex gap-1 mt-2 mb-0 no-print">
                     <input type="hidden" name="date" value="{{ target_date.strftime('%Y-%m-%d') }}">
                     <input type="hidden" name="student_id" value="{{ item.student.id }}">
                     <select name="assigned_staff_id" class="form-select form-select-sm">
-                        <option value="auto" {% if not item.is_manual %}selected{% endif %}>自動割当</option>
+                        <option value="auto">担当を選択...</option>
                         {% for opt in available_staff_options %}
-                        <option value="{{ opt.id }}" {% if item.is_manual and item.assigned_staff_id == opt.id %}selected{% endif %}>
+                        <option value="{{ opt.id }}">
                             {{ opt.name }}{% if opt.status == 'present' %}（出席）{% elif opt.status == 'absent' %}（欠席）{% endif %}
                         </option>
                         {% endfor %}
                     </select>
-                    <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap px-3">保存</button>
+                    <button type="submit" class="btn btn-sm btn-outline-danger text-nowrap">割当</button>
                 </form>
                 {% endif %}
             </div>
-            {% else %}
-            <div class="text-center text-muted py-4">対象の生徒がいません。</div>
             {% endfor %}
         </div>
     </div>
+    {% endif %}
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+function toggleEditMode() {
+    document.body.classList.toggle('edit-mode');
+    const btn = document.getElementById('toggleEditBtn');
+    if (document.body.classList.contains('edit-mode')) {
+        btn.classList.remove('btn-outline-secondary');
+        btn.classList.add('btn-warning', 'text-dark');
+        btn.innerHTML = '<i class="bi bi-check-lg me-1"></i> 編集モード中';
+    } else {
+        btn.classList.remove('btn-warning', 'text-dark');
+        btn.classList.add('btn-outline-secondary');
+        btn.innerHTML = '<i class="bi bi-pencil-square me-1"></i> 手動変更モード';
+    }
+}
+</script>
 </body>
 </html>
