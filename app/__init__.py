@@ -75,6 +75,7 @@ def create_app(env_name="development"):
     }
 
     # セキュリティ強化: Cookie設定 (CSRF・セッションハイジャック対策)
+    max_upload_mb = int(os.environ.get("MAX_CONTENT_LENGTH_MB", 50))
     app.config.update(
         REMEMBER_COOKIE_DURATION=timedelta(days=3650),  # 10年間保持
         PERMANENT_SESSION_LIFETIME=timedelta(days=3650),  # セッション保持
@@ -84,7 +85,7 @@ def create_app(env_name="development"):
         REMEMBER_COOKIE_HTTPONLY=True,
         REMEMBER_COOKIE_SAMESITE="Lax",
         REMEMBER_COOKIE_SECURE=is_production,
-        MAX_CONTENT_LENGTH=16 * 1024 * 1024,  # リクエスト最大16MB制限 (DoS対策)
+        MAX_CONTENT_LENGTH=max_upload_mb * 1024 * 1024,  # リクエスト最大サイズ制限
     )
 
     # レートリミット初期化 (DDoS / 総当たり攻撃防止)
@@ -127,6 +128,15 @@ def create_app(env_name="development"):
 
     # エラー時の情報漏洩防止（スタックトレースやDB内部スキーマ露出防止）
     from flask import request as flask_req
+
+    @app.errorhandler(413)
+    def request_entity_too_large(e):
+        max_mb = app.config.get("MAX_CONTENT_LENGTH", 50 * 1024 * 1024) // (1024 * 1024)
+        msg = f"アップロードされたデータサイズが大きすぎます（上限: {max_mb}MB）。ファイルサイズを小さくして再度お試しください。"
+        app.logger.warning(f"413 Request Entity Too Large on {flask_req.path}")
+        if flask_req.is_json or flask_req.path.startswith("/api/"):
+            return {"status": "error", "message": msg}, 413
+        return msg, 413
 
     @app.errorhandler(429)
     def ratelimit_handler(e):
@@ -274,6 +284,7 @@ def create_app(env_name="development"):
     from app.record.routes import record_bp
     from app.meeting.routes import meeting_bp
     from app.textbook.routes import textbook_bp
+    from app.line_messaging import line_bp
 
     app.register_blueprint(auth_bp, url_prefix="/")
     app.register_blueprint(staff_bp, url_prefix="/staff")
@@ -281,5 +292,6 @@ def create_app(env_name="development"):
     app.register_blueprint(record_bp, url_prefix="/record")
     app.register_blueprint(meeting_bp, url_prefix="/meeting")
     app.register_blueprint(textbook_bp, url_prefix="/textbook")
+    app.register_blueprint(line_bp, url_prefix="/line")
 
     return app

@@ -28,3 +28,9 @@ class Config:
     MAIL_USERNAME = os.getenv("MAIL_USERNAME")
     MAIL_PASSWORD = os.getenv("MAIL_PASSWORD")
     CLOUDINARY_CLOUD_NAME = os.getenv("CLOUDINARY_CLOUD_NAME")
+
+    # LINE Messaging API (グループ通知用)
+    LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN")
+    LINE_CHANNEL_SECRET = os.getenv("LINE_CHANNEL_SECRET")
+    LINE_GROUP_ID = os.getenv("LINE_GROUP_ID")
+    APP_BASE_URL = os.getenv("APP_BASE_URL")

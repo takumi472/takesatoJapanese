@@ -25,9 +25,10 @@ def init_csrf_protection(app):
         if request.method in ("GET", "HEAD", "OPTIONS", "TRACE"):
             return None
 
-        # LINEログイン等の外部OAuthコールバック・特定除外パス
+        # LINEログイン等の外部OAuthコールバック・Webhook・特定除外パス
         exempt_prefixes = [
             "/login/line/callback",
+            "/line/webhook",
         ]
         for prefix in exempt_prefixes:
             if request.path.startswith(prefix):

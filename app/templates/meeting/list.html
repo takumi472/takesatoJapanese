@@ -89,6 +89,17 @@
         {% endif %}
     </div>
 
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }} alert-dismissible fade show shadow-sm" role="alert">
+                    {{ message }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
     <div class="list-group shadow-sm">
         {% for m in meetings %}
         <a href="{{ url_for('meeting.detail_meeting', id=m.id) }}" class="list-group-item list-group-item-action p-3 border-0 border-bottom">

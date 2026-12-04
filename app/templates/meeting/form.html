@@ -65,6 +65,17 @@
         <h1 class="h4 mb-0">{{ '議事録の編集' if meeting else '新規スタッフミーティング登録' }}</h1>
     </div>
 
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }} alert-dismissible fade show shadow-sm" role="alert">
+                    {{ message }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
     <div class="form-card">
         <form method="POST" enctype="multipart/form-data">
             <div class="mb-4">
@@ -107,6 +118,23 @@
                 </div>
                 {% endif %}
             </div>
+
+            {% if not meeting %}
+            <div class="mb-4 p-3 rounded border bg-light">
+                <input type="hidden" name="notify_line_present" value="1">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="notify_line" value="1" id="notifyLineCheck" checked>
+                    <label class="form-check-label fw-semibold" for="notifyLineCheck">
+                        <i class="bi bi-chat-dots-fill text-success me-1"></i>登録時にLINEグループへ通知する
+                    </label>
+                </div>
+                {% if not line_configured %}
+                <div class="form-text text-muted mt-1">
+                    ※ 現在LINE通知用の環境変数（<code>LINE_CHANNEL_ACCESS_TOKEN</code> / <code>LINE_GROUP_ID</code>）が未設定のため、通知はスキップされます。
+                </div>
+                {% endif %}
+            </div>
+            {% endif %}
 
             <hr class="my-4">
 

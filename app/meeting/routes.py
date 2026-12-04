@@ -16,6 +16,8 @@ import cloudinary.uploader
 
 from app import db
 from app.models import Meeting, Attachment
+from app.line_messaging import announce_new_meeting, is_line_configured
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
 # ブループリントの定義
@@ -91,14 +93,66 @@ def create_meeting():
 
             # 1回のみのコミットで全ての関連レコードをアトミックに保存
             db.session.commit()
-            flash("会議記録を登録しました。", "success")
+
+            # LINEグループへの通知処理（チェックボックスがON、または未指定時デフォルトON）
+            notify_line_present = request.form.get("notify_line_present") == "1"
+            should_notify = (
+                request.form.get("notify_line") == "1"
+                if notify_line_present
+                else True
+            )
+
+            if should_notify:
+                base_url = os.environ.get("APP_BASE_URL", "").rstrip("/")
+                if base_url:
+                    detail_url = (
+                        f"{base_url}{url_for('meeting.detail_meeting', id=new_m.id)}"
+                    )
+                else:
+                    detail_url = url_for(
+                        "meeting.detail_meeting", id=new_m.id, _external=True
+                    )
+
+                ok, status = announce_new_meeting(
+                    meeting=new_m,
+                    detail_url=detail_url,
+                    created_by_name=getattr(current_user, "name", None),
+                )
+                if ok:
+                    flash("会議記録を登録し、LINEグループに通知しました。", "success")
+                elif status == "not_configured":
+                    flash("会議記録を登録しました。", "success")
+                else:
+                    flash("会議記録を登録しました。", "success")
+                    flash(
+                        "LINEグループへの通知に失敗しました。設定を確認してください。",
+                        "warning",
+                    )
+            else:
+                flash("会議記録を登録しました。", "success")
+
             return redirect(url_for("meeting.meeting_list"))
+        except RequestEntityTooLarge:
+            db.session.rollback()
+            max_mb = current_app.config.get("MAX_CONTENT_LENGTH", 50 * 1024 * 1024) // (
+                1024 * 1024
+            )
+            current_app.logger.warning(
+                f"Meeting creation rejected: upload exceeded {max_mb}MB limit"
+            )
+            flash(
+                f"添付ファイルの合計サイズが大きすぎます（上限: {max_mb}MB）。ファイルサイズを小さくして再度お試しください。",
+                "danger",
+            )
         except Exception as e:
             db.session.rollback()
             current_app.logger.error(f"Error creating meeting: {e}", exc_info=True)
             flash(f"登録中にエラーが発生しました: {str(e)}", "danger")
 
-    return render_template("meeting/form.html")
+    return render_template(
+        "meeting/form.html",
+        line_configured=is_line_configured(),
+    )
 
 
 @meeting_bp.route("/<int:id>")
@@ -176,6 +230,18 @@ def edit_meeting(id):
             db.session.commit()
             flash("会議記録を更新しました。", "success")
             return redirect(url_for("meeting.detail_meeting", id=id))
+        except RequestEntityTooLarge:
+            db.session.rollback()
+            max_mb = current_app.config.get("MAX_CONTENT_LENGTH", 50 * 1024 * 1024) // (
+                1024 * 1024
+            )
+            current_app.logger.warning(
+                f"Meeting update {id} rejected: upload exceeded {max_mb}MB limit"
+            )
+            flash(
+                f"添付ファイルの合計サイズが大きすぎます（上限: {max_mb}MB）。ファイルサイズを小さくして再度お試しください。",
+                "danger",
+            )
         except Exception as e:
             db.session.rollback()
             current_app.logger.error(f"Error updating meeting {id}: {e}", exc_info=True)
