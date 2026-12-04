@@ -15,40 +15,10 @@ from app.models import (
     User,
 )
 
-# 欠席キーワード（「不参加」「参加できません」など出席語を含む表現を先に判定する）
-ABSENT_KEYWORDS = (
-    "欠席",
-    "不参加",
-    "参加できません",
-    "参加できない",
-    "出席できません",
-    "出席できない",
-    "行けません",
-    "いけません",
-    "お休み",
-    "休み",
-    "やすみ",
-    "欠勤",
-    "absent",
-    "×",
-    "✕",
-    "✖",
-)
-
-# 出席キーワード
-PRESENT_KEYWORDS = (
-    "出席",
-    "参加します",
-    "参加できます",
-    "参加",
-    "行きます",
-    "いきます",
-    "出ます",
-    "でます",
-    "present",
-    "○",
-    "〇",
-    "◯",
+# LINEテキストメッセージの厳密パターン: 「M/D 出席します」または「M/D 欠席します」のみ取得
+# （半角/全角スラッシュ・空白の有無を許容し、通常の雑談メッセージの誤検出を防ぐ）
+STRICT_ATTENDANCE_PATTERN = re.compile(
+    r"^\s*(\d{1,2})\s*[/／]\s*(\d{1,2})\s*(出席します|欠席します)\s*$"
 )
 
 
@@ -126,54 +96,35 @@ def parse_attendance_from_text(
     text: str, reference_date: date | None = None
 ) -> tuple[str | None, date]:
     """
-    LINEグループのテキストメッセージから出欠ステータスと対象日曜日を抽出する。
+    LINEグループのテキストメッセージから「M/D 出席します」「M/D 欠席します」のみを厳密に抽出する。
+    それ以外の通常メッセージは status=None として無視する。
 
     Returns:
         (status, target_sunday):
-            - status: 'present', 'absent', or None (出欠に関するメッセージでない場合)
+            - status: 'present', 'absent', or None
             - target_sunday: 対象の日曜日 (date)
     """
     ref = reference_date or datetime.now().date()
     normalized = (text or "").strip()
-    lower_text = normalized.lower()
 
-    status = None
-    for kw in ABSENT_KEYWORDS:
-        if kw in lower_text:
-            status = "absent"
-            break
+    m = STRICT_ATTENDANCE_PATTERN.match(normalized)
+    if not m:
+        return None, get_sunday_of_week(ref)
 
-    if status is None:
-        for kw in PRESENT_KEYWORDS:
-            if kw in lower_text:
-                status = "present"
-                break
+    month, day = int(m.group(1)), int(m.group(2))
+    action = m.group(3)
+    status = "present" if action == "出席します" else "absent"
 
-    # メッセージ内に明示的な日付 (例: 2026/12/6, 12/6, 12／6, 12月6日) があれば解析
-    parsed_date = None
-    m_full = re.search(r"(\d{4})[/／\-年](\d{1,2})[/／\-月](\d{1,2})日?", normalized)
-    if m_full:
-        try:
-            parsed_date = date(
-                int(m_full.group(1)), int(m_full.group(2)), int(m_full.group(3))
-            )
-        except ValueError:
-            parsed_date = None
-    else:
-        m_md = re.search(r"(\d{1,2})[/／月](\d{1,2})日?", normalized)
-        if m_md:
-            month, day = int(m_md.group(1)), int(m_md.group(2))
-            year = ref.year
-            try:
-                candidate = date(year, month, day)
-                # 6ヶ月以上過去なら翌年とみなす（例: 12月に「1/10」と書いた場合）
-                if (ref - candidate).days > 180:
-                    candidate = date(year + 1, month, day)
-                parsed_date = candidate
-            except ValueError:
-                parsed_date = None
+    year = ref.year
+    try:
+        candidate = date(year, month, day)
+        # 6ヶ月以上過去なら翌年とみなす（例: 12月に「1/10 出席します」と書いた場合）
+        if (ref - candidate).days > 180:
+            candidate = date(year + 1, month, day)
+    except ValueError:
+        return None, get_sunday_of_week(ref)
 
-    target_sunday = get_sunday_of_week(parsed_date or ref)
+    target_sunday = get_sunday_of_week(candidate)
     return status, target_sunday
 
 

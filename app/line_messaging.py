@@ -358,7 +358,7 @@ def send_attendance_check_to_line_group(target_date) -> tuple[bool, str]:
                     },
                     {
                         "type": "text",
-                        "text": "下のボタンで出欠を回答してください。（グループ内で「出席」「欠席」と返信しても自動集計されます）",
+                        "text": f"下のボタンで出欠を回答してください。（手入力の場合は「{target_date.month}/{target_date.day} 出席します」「{target_date.month}/{target_date.day} 欠席します」の形式で送信してください）",
                         "wrap": True,
                         "size": "sm",
                         "color": "#555555",
