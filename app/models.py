@@ -7,7 +7,10 @@ from app.crypto import EncryptedString, EncryptedText, EncryptedDate
 
 @login_manager.user_loader
 def load_user(user_id):
-    return User.query.get(int(user_id))
+    user = User.query.get(int(user_id))
+    if not user or user.is_deleted:
+        return None
+    return user
 
 
 class User(db.Model, UserMixin):

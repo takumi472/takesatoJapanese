@@ -149,10 +149,10 @@ def _decrypt_staff_fields(staff):
 @staff_bp.route("/create", methods=["GET", "POST"])
 @login_required
 def create_staff():
-    # 管理者権限チェック（必要であれば）
-    # if current_user.role != 'admin':
-    #     flash('スタッフを登録する権限がありません。', 'danger')
-    #     return redirect(url_for('staff.staff_list')) # または適切なリダイレクト先
+    # 管理者権限チェック
+    if current_user.role != "admin":
+        flash("スタッフを登録する権限がありません。", "danger")
+        return redirect(url_for("staff.staff_list"))
 
     if request.method == "POST":
         email = request.form.get("email")

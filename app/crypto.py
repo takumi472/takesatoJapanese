@@ -17,33 +17,33 @@ def _derive_fernet_key(raw_str: str) -> bytes:
 
 def get_multi_fernet() -> MultiFernet:
     """
-    ローカルとCloud Runなど異なる環境間で鍵の不一致が起きても確実に復号できるよう、
-    複数の暗号化キーをサポートする MultiFernet インスタンスを取得します。
-    1. STAFF_ENCRYPTION_KEY（明示的な環境変数・最優先）
-    2. SECRET_KEY（Flask環境変数）
-    3. ローカル開発環境キー ("your-flask-secret-key-here")
-    4. デフォルトフォールバック ("default-takesato-encryption-secret-key-salt")
+    環境変数から暗号化キーを構築し、MultiFernet インスタンスを返す。
+    ハードコードされた既知の固定キーは使用しない。
+    1. STAFF_ENCRYPTION_KEY（最優先・専用暗号化キー）
+    2. SECRET_KEY（Flaskシークレットキー）
+    3. LEGACY_ENCRYPTION_KEYS（任意・カンマ区切りの旧キー、キーローテーション移行用）
     """
     global _multi_fernet_instance, _cached_keys_tuple
 
     candidates = []
 
-    # 1. 専用の暗号化キー環境変数
-    env_staff = os.environ.get("STAFF_ENCRYPTION_KEY")
+    # 1. 専用の暗号化キー環境変数（最優先）
+    env_staff = (os.environ.get("STAFF_ENCRYPTION_KEY") or "").strip()
     if env_staff:
-        candidates.append(env_staff.strip())
+        candidates.append(env_staff)
 
     # 2. FlaskのSECRET_KEY環境変数
-    env_secret = os.environ.get("SECRET_KEY")
+    env_secret = (os.environ.get("SECRET_KEY") or "").strip()
     if env_secret:
-        candidates.append(env_secret.strip())
+        candidates.append(env_secret)
 
-    # 3. ローカル開発環境（.env）で過去・現在使われた既知のキー
-    candidates.append("your-flask-secret-key-here")
-    candidates.append("dev-key-placeholder")
-
-    # 4. デフォルトのフォールバックソルト
-    candidates.append("default-takesato-encryption-secret-key-salt")
+    # 3. 任意の旧キー（キーローテーション時の復号専用・環境変数でのみ指定可）
+    legacy_raw = (os.environ.get("LEGACY_ENCRYPTION_KEYS") or "").strip()
+    if legacy_raw:
+        for item in legacy_raw.split(","):
+            k = item.strip()
+            if k:
+                candidates.append(k)
 
     # 重複を排除し順序を維持
     seen = set()
@@ -52,6 +52,11 @@ def get_multi_fernet() -> MultiFernet:
         if c and c not in seen:
             seen.add(c)
             unique_candidates.append(c)
+
+    if not unique_candidates:
+        raise RuntimeError(
+            "暗号化キーが未設定です。環境変数 STAFF_ENCRYPTION_KEY または SECRET_KEY を設定してください。"
+        )
 
     current_tuple = tuple(unique_candidates)
     if _multi_fernet_instance is None or _cached_keys_tuple != current_tuple:

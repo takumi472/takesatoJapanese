@@ -1,4 +1,6 @@
+import hmac
 import os
+import secrets
 from flask import (
     Blueprint,
     render_template,
@@ -7,6 +9,7 @@ from flask import (
     url_for,
     flash,
     current_app,
+    session,
 )
 import requests
 from flask_login import login_user, logout_user, login_required, current_user
@@ -154,16 +157,21 @@ def login():
         username = request.form.get("username")
         password = request.form.get("password")
 
-        # ユーザーの取得
-        user = User.query.filter_by(username=username).first()
+        # ユーザーの取得（論理削除済みアカウントはログイン不可）
+        user = User.query.filter_by(username=username, is_deleted=False).first()
 
         # ユーザーが存在し、パスワードが一致するか確認
         if user and user.check_password(password):
             login_user(user, remember=True)  # セッション開始
 
-            # 安全なリダイレクト先の確認
+            # 安全なリダイレクト先の確認（オープンリダイレクト防止）
             next_page = request.args.get("next")
-            if not next_page or urlparse(next_page).netloc != "":
+            if (
+                not next_page
+                or not next_page.startswith("/")
+                or next_page.startswith("//")
+                or urlparse(next_page).netloc != ""
+            ):
                 next_page = url_for("auth.dashboard")
             return redirect(next_page)
         else:
@@ -174,9 +182,11 @@ def login():
 
 @auth_bp.route("/login/line")
 def login_line():
-    """LINEの認証画面へリダイレクト"""
+    """LINEの認証画面へリダイレクト（OAuth CSRF防止用のstateを生成・保持）"""
+    oauth_state = secrets.token_urlsafe(32)
+    session["line_oauth_state"] = oauth_state
     redirect_uri = url_for("auth.line_callback", _external=True)
-    return line.authorize_redirect(redirect_uri)
+    return line.authorize_redirect(redirect_uri, state=oauth_state)
 
 
 @auth_bp.route("/login/line/callback")
@@ -184,18 +194,22 @@ def line_callback():
     """LINEから戻ってきた後の処理"""
     current_app.logger.info("=== LINE Login Callback Started ===")
 
-    # 1. URLパラメータから 'code' と 'state' を直接取得
+    # 1. URLパラメータから 'code' と 'state' を取得し、OAuth CSRF state を厳密検証
     code = request.args.get("code")
     state = request.args.get("state")
     error = request.args.get("error")
-
-    current_app.logger.info(
-        f"Received query parameters - code: {'Present' if code else 'Missing'}, state: {state}, error: {error}"
-    )
+    expected_state = session.pop("line_oauth_state", None)
 
     if error:
         current_app.logger.error(f"LINE Login Error Parameter from URL: {error}")
         flash(f"LINEログインに失敗しました。 {error}", "danger")
+        return redirect(url_for("auth.login"))
+
+    if not expected_state or not state or not hmac.compare_digest(expected_state, state):
+        current_app.logger.warning(
+            "LINE Login REJECTED: OAuth state mismatch or missing."
+        )
+        flash("認証セッションが無効または期限切れです。もう一度ログインしてください。", "danger")
         return redirect(url_for("auth.login"))
 
     if not code:
@@ -207,13 +221,9 @@ def line_callback():
 
     userinfo = None
     try:
-        # 2. Authlibを完全にバイパスし、LINEのトークンエンドポイントへ直接POSTリクエストを送る
+        # 2. LINEのトークンエンドポイントへ直接POSTリクエストを送る（タイムアウト設定あり）
         token_url = "https://api.line.me/oauth2/v2.1/token"
         redirect_uri = url_for("auth.line_callback", _external=True)
-
-        current_app.logger.info(
-            f"Exchanging code for token. Redirect URI used: {redirect_uri}"
-        )
 
         headers = {"Content-Type": "application/x-www-form-urlencoded"}
         data = {
@@ -224,21 +234,19 @@ def line_callback():
             "client_secret": os.environ.get("LINE_CLIENT_SECRET"),
         }
 
-        token_response = requests.post(token_url, headers=headers, data=data)
+        token_response = requests.post(token_url, headers=headers, data=data, timeout=10)
         current_app.logger.info(
             f"Token API Response Status Code: {token_response.status_code}"
         )
 
         if token_response.status_code != 200:
-            raise Exception(f"トークン交換に失敗しました: {token_response.text}")
+            raise Exception(f"トークン交換に失敗しました (HTTP {token_response.status_code})")
 
         token_data = token_response.json()
         id_token = token_data.get("id_token")
 
         if not id_token:
             raise Exception("応答にIDトークンが含まれていません。")
-
-        current_app.logger.info("Successfully received id_token from LINE.")
 
         # 3. LINEの公式検証エンドポイントを使って安全にユーザーデータをデコード
         verify_url = "https://api.line.me/oauth2/v2.1/verify"
@@ -247,15 +255,14 @@ def line_callback():
             "client_id": os.environ.get("LINE_CLIENT_ID"),
         }
 
-        current_app.logger.info("Sending id_token to LINE verification endpoint...")
-        verify_response = requests.post(verify_url, data=verify_data)
+        verify_response = requests.post(verify_url, data=verify_data, timeout=10)
         current_app.logger.info(
             f"Verification API Response Status Code: {verify_response.status_code}"
         )
 
         if verify_response.status_code != 200:
             raise Exception(
-                f"LINEサーバーによるトークン検証エラー: {verify_response.text}"
+                f"LINEサーバーによるトークン検証エラー (HTTP {verify_response.status_code})"
             )
 
         userinfo = verify_response.json()
@@ -263,17 +270,12 @@ def line_callback():
 
     except Exception as e:
         current_app.logger.error(f"LINE Login Exception during token flow: {str(e)}")
-        flash(f"認証エラーが発生しました。{str(e)}", "danger")
+        flash("LINE認証処理中にエラーが発生しました。もう一度お試しください。", "danger")
         return redirect(url_for("auth.login"))
 
-    # 4. ユーザー識別子 (sub) のチェック
-    current_app.logger.info(f"LINE USER PROFILE : {userinfo}")
+    # 4. ユーザー識別子 (sub) のチェック（ログへ個人プロファイル全文は出力しない）
     line_id = userinfo.get("sub")
     line_name = userinfo.get("name")
-
-    current_app.logger.info(
-        f"Extracted LINE user profile - sub (ID): {line_id}, name: {line_name}"
-    )
 
     if not line_id and not line_name:
         current_app.logger.error(
@@ -282,15 +284,15 @@ def line_callback():
         flash("LINEからユーザー識別情報を取得できませんでした。", "danger")
         return redirect(url_for("auth.login"))
 
-    # 5. データベース照合処理
+    # 5. データベース照合処理（論理削除済みアカウントは除外）
     # 優先度1: 永続的かつ一意な sub (line_id) で検索
     user = None
     if line_id:
-        user = User.query.filter_by(line_user_id=line_id).first()
+        user = User.query.filter_by(line_user_id=line_id, is_deleted=False).first()
 
     # 優先度2: 登録時に表示名(line_name)が手動入力されたレガシーユーザーの後方互換検索
     if not user and line_name:
-        user = User.query.filter_by(line_user_id=line_name).first()
+        user = User.query.filter_by(line_user_id=line_name, is_deleted=False).first()
         # 初回ログイン時に安全な不変ID (line_id) へ自動アップグレード
         if user and line_id:
             try:
