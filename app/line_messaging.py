@@ -399,6 +399,162 @@ def send_attendance_check_to_line_group(target_date) -> tuple[bool, str]:
     return send_line_group_messages([flex_message])
 
 
+def build_poll_public_url(poll_token: str, fallback_base_url: str | None = None) -> str:
+    """
+    出欠投票ページの公開URLを生成する。
+    LINE_LIFF_ID が設定されている場合は LIFF URL を返し、
+    未設定の場合は APP_BASE_URL（またはリクエスト元URL）ベースの Web 投票URLを返す。
+    """
+    liff_id = (os.environ.get("LINE_LIFF_ID") or "").strip()
+    if liff_id:
+        return f"https://liff.line.me/{liff_id}?poll={poll_token}"
+
+    base_url = (os.environ.get("APP_BASE_URL") or "").strip().rstrip("/")
+    if not base_url and fallback_base_url:
+        base_url = fallback_base_url.strip().rstrip("/")
+    return f"{base_url}/staff/polls/{poll_token}"
+
+
+def send_poll_to_line_group(
+    poll,
+    poll_url: str,
+    is_reminder: bool = False,
+) -> tuple[bool, str]:
+    """
+    システムで作成した1ヶ月分（または任意日程）の出欠投票リンクを
+    Flex Message として LINE グループへ送信する。
+    """
+    weekday_ja = ["月", "火", "水", "木", "金", "土", "日"]
+    poll_dates = poll.get_dates()
+    date_labels = [
+        f"{d.month}/{d.day}({weekday_ja[d.weekday()]})" for d in poll_dates
+    ]
+    dates_text = "・".join(date_labels) if date_labels else "日程未設定"
+
+    header_title = (
+        "🔔 出欠投票リマインド" if is_reminder else "🗳️ スタッフ出欠投票のお知らせ"
+    )
+    header_color = "#f57c00" if is_reminder else "#673ab7"
+
+    body_contents = [
+        {
+            "type": "text",
+            "text": poll.title,
+            "weight": "bold",
+            "size": "lg",
+            "color": "#222222",
+            "wrap": True,
+        },
+        {
+            "type": "box",
+            "layout": "vertical",
+            "margin": "md",
+            "spacing": "xs",
+            "contents": [
+                {
+                    "type": "text",
+                    "text": f"対象日程（全{len(poll_dates)}日）",
+                    "size": "xs",
+                    "color": "#666666",
+                    "weight": "bold",
+                },
+                {
+                    "type": "text",
+                    "text": dates_text,
+                    "size": "sm",
+                    "color": "#333333",
+                    "wrap": True,
+                },
+            ],
+        },
+    ]
+
+    if poll.deadline:
+        dl = poll.deadline
+        body_contents.append(
+            {
+                "type": "text",
+                "text": f"回答期限: {dl.year}年{dl.month}月{dl.day}日({weekday_ja[dl.weekday()]})",
+                "size": "xs",
+                "color": "#d32f2f",
+                "weight": "bold",
+                "margin": "md",
+            }
+        )
+
+    desc = (poll.description or "").strip()
+    if desc:
+        if len(desc) > 200:
+            desc = desc[:199] + "…"
+        body_contents.append(
+            {
+                "type": "text",
+                "text": desc,
+                "size": "sm",
+                "color": "#555555",
+                "wrap": True,
+                "margin": "md",
+            }
+        )
+
+    body_contents.append(
+        {
+            "type": "text",
+            "text": "下のボタンから出席・欠席をまとめて回答できます（いつでも変更可能です）。",
+            "size": "xs",
+            "color": "#666666",
+            "wrap": True,
+            "margin": "md",
+        }
+    )
+
+    flex_message = {
+        "type": "flex",
+        "altText": f"【出欠投票】{poll.title}（{dates_text}）",
+        "contents": {
+            "type": "bubble",
+            "header": {
+                "type": "box",
+                "layout": "vertical",
+                "backgroundColor": header_color,
+                "contents": [
+                    {
+                        "type": "text",
+                        "text": header_title,
+                        "color": "#ffffff",
+                        "weight": "bold",
+                        "size": "md",
+                    }
+                ],
+            },
+            "body": {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "sm",
+                "contents": body_contents,
+            },
+            "footer": {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "sm",
+                "contents": [
+                    {
+                        "type": "button",
+                        "style": "primary",
+                        "color": "#06C755",
+                        "action": {
+                            "type": "uri",
+                            "label": "投票に回答・結果を見る",
+                            "uri": poll_url,
+                        },
+                    }
+                ],
+            },
+        },
+    }
+    return send_line_group_messages([flex_message])
+
+
 def send_assignment_summary_to_line_group(target_date, data: dict) -> tuple[bool, str]:
     """スタッフ出欠とスタッフ別の生徒担当割当（欠席時の自動再割当含む）をLINEグループへ共有する。"""
     date_label = target_date.strftime("%Y年%m月%d日（日）")

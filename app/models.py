@@ -315,3 +315,45 @@ class LineAttendanceLog(db.Model):
     )
     synced = db.Column(db.Boolean, default=False, nullable=False, index=True)
     received_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AttendancePoll(db.Model):
+    """
+    システムから作成し、LINEグループへ送信する出欠投票（Web / LIFF フォーム）。
+    1ヶ月分の日曜日（または任意の日程）をまとめて投票・自動集計する。
+    """
+
+    __tablename__ = "attendance_polls"
+
+    id = db.Column(db.Integer, primary_key=True)
+    token = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    title = db.Column(db.String(200), nullable=False)
+    description = db.Column(db.Text, nullable=True)
+    target_year = db.Column(db.Integer, nullable=False)
+    target_month = db.Column(db.Integer, nullable=False)
+    dates_json = db.Column(db.Text, nullable=False)  # JSON list of "YYYY-MM-DD"
+    deadline = db.Column(db.Date, nullable=True)
+    is_closed = db.Column(db.Boolean, default=False, nullable=False)
+    sent_to_line_at = db.Column(db.DateTime, nullable=True)
+    created_by = db.Column(
+        db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    creator = db.relationship("User", foreign_keys=[created_by])
+
+    def get_dates(self):
+        """dates_json から datetime.date の昇順リストを返す。"""
+        import json
+
+        try:
+            raw_list = json.loads(self.dates_json or "[]")
+        except (ValueError, TypeError):
+            return []
+        result = []
+        for s in raw_list:
+            try:
+                result.append(datetime.strptime(str(s), "%Y-%m-%d").date())
+            except ValueError:
+                continue
+        return sorted(set(result))

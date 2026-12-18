@@ -111,7 +111,7 @@ def create_app(env_name="development"):
         # XSS防止のための Content-Security-Policy (CSP)
         csp_directives = [
             "default-src 'self'",
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://maps.googleapis.com https://translate.google.com https://translate.googleapis.com https://translate-pa.googleapis.com",
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://static.line-scdn.net https://maps.googleapis.com https://translate.google.com https://translate.googleapis.com https://translate-pa.googleapis.com",
             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com https://www.gstatic.com",
             "font-src 'self' https://cdn.jsdelivr.net https://fonts.gstatic.com data:",
             "img-src 'self' data: https: res.cloudinary.com blob:",
@@ -211,6 +211,7 @@ def create_app(env_name="development"):
                 StaffAttendance,
                 StudentAssignment,
                 LineAttendanceLog,
+                AttendancePoll,
             )  # モデル読み込み
 
             db.create_all()  # 未作成テーブルの自動生成

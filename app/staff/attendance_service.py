@@ -233,9 +233,11 @@ def upsert_staff_attendance(
     status: str,
     source: str = "manual",
     raw_message: str | None = None,
+    normalize_to_sunday: bool = True,
 ) -> StaffAttendance:
-    """指定スタッフ・指定日曜日の出欠レコードを作成または更新する。"""
-    lesson_date = get_sunday_of_week(lesson_date)
+    """指定スタッフ・指定日の出欠レコードを作成または更新する。"""
+    if normalize_to_sunday:
+        lesson_date = get_sunday_of_week(lesson_date)
     if status not in ("present", "absent", "unknown"):
         status = "unknown"
 
@@ -325,6 +327,417 @@ def sync_unmatched_line_attendance(target_date: date | None = None) -> dict:
         "synced": synced_count,
         "unmatched": still_unmatched,
     }
+
+
+def _build_staff_name_matcher(staff_users: list[User]) -> tuple[dict[int, str], list[tuple[User, list[str]]]]:
+    """
+    LINE投票の投票者名（漢字フルネーム・姓・かな・過去のLINE表示名）を
+    スタッフ(User)に高精度で照合するための候補リストを構築する。
+    """
+    # 過去の LineAttendanceLog で紐付け済みの LINE表示名（例: 'RYO', 'onoda tsuneo'）も活用
+    alias_by_staff_id: dict[int, set[str]] = defaultdict(set)
+    matched_logs = (
+        LineAttendanceLog.query.filter(
+            LineAttendanceLog.matched_staff_id.isnot(None),
+            LineAttendanceLog.display_name.isnot(None),
+        )
+        .all()
+    )
+    for lg in matched_logs:
+        if lg.display_name:
+            alias_by_staff_id[lg.matched_staff_id].add(lg.display_name.strip())
+
+    name_map: dict[int, str] = {}
+    matcher_entries: list[tuple[User, list[str]]] = []
+
+    for u in staff_users:
+        full_name = get_staff_display_name(u, surname_only=False)
+        short_name = get_staff_display_name(u, surname_only=True)
+        name_map[u.id] = full_name
+
+        raw_candidates = [
+            full_name,
+            short_name,
+            u.name or "",
+        ]
+        profile = getattr(u, "staff_profile", None)
+        if profile:
+            lk = _safe_decrypt(profile.last_name_kana)
+            fk = _safe_decrypt(profile.first_name_kana)
+            if lk:
+                raw_candidates.append(lk)
+                if fk:
+                    raw_candidates.append(f"{lk}{fk}")
+        raw_candidates.extend(alias_by_staff_id.get(u.id, set()))
+
+        normalized_keys = []
+        seen = set()
+        for c in raw_candidates:
+            key = re.sub(r"[\s　・,、]+", "", str(c)).lower()
+            if key and key not in seen:
+                seen.add(key)
+                normalized_keys.append(key)
+
+        matcher_entries.append((u, normalized_keys))
+
+    return name_map, matcher_entries
+
+
+def _match_poll_voter_name(
+    raw_voter: str, matcher_entries: list[tuple[User, list[str]]]
+) -> User | None:
+    """LINE投票の1名分の表示名から最も一致度の高いスタッフ(User)を返す。"""
+    clean = re.sub(r"[\s　・,、]+", "", raw_voter).lower()
+    if not clean:
+        return None
+
+    # 1. 完全一致を最優先
+    for u, keys in matcher_entries:
+        if clean in keys:
+            return u
+
+    # 2. 部分一致（2文字以上のキーが投票者名に含まれる、または逆）
+    best_user = None
+    best_len = 0
+    for u, keys in matcher_entries:
+        for k in keys:
+            if len(k) >= 2 and (k in clean or clean in k):
+                if len(k) > best_len:
+                    best_len = len(k)
+                    best_user = u
+    return best_user
+
+
+def parse_line_poll_text(
+    raw_text: str, year: int, month: int
+) -> dict:
+    """
+    LINE標準の「投票」からコピーした1ヶ月分のテキストを解析し、
+    各日曜日ごとの出席スタッフ一覧（一致済み・未一致）を返す。
+
+    対応する入力例:
+        12/6（日）
+        長谷川幸雄
+        鈴木花子
+        12/13（日）: 佐藤陽子、小林千賀子
+    """
+    month_sundays = get_sundays_in_month(year, month)
+    valid_sundays_set = set(month_sundays)
+
+    staff_users = [
+        u
+        for u in (
+            User.query.options(joinedload(User.staff_profile))
+            .filter(User.is_deleted.is_(False))
+            .order_by(User.id.asc())
+            .all()
+        )
+        if not is_excluded_from_attendance(u)
+    ]
+    staff_name_map, matcher_entries = _build_staff_name_matcher(staff_users)
+
+    # 日付見出し検出: 「12/6」「12／6」「12月6日」「2026-12-06」等（後ろに : 名前一覧が続いてもOK）
+    date_header_re = re.compile(
+        r"^(?:[\[\(【●■・\s]*)?(?:(\d{4})[/／\-年])?(\d{1,2})\s*[/／月\-]\s*(\d{1,2})日?(?:\s*[（(][日月火水木金土][）)])?(?:[\]\)】]*)?(?:\s*\d+\s*票)?\s*[:：]?\s*(.*)$"
+    )
+
+    voters_by_date: dict[date, list[str]] = {d: [] for d in month_sundays}
+    current_sunday: date | None = None
+
+    for raw_line in (raw_text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        # LINE投票コピー時のノイズ行（「◯票」「投票済み」だけの行等）をスキップ
+        if re.match(r"^(\d+\s*票|投票済み|回答済み|未回答|詳細|閉じる)$", line):
+            continue
+
+        m = date_header_re.match(line)
+        if m:
+            y_str, m_str, d_str, rest = m.group(1), m.group(2), m.group(3), m.group(4)
+            try:
+                cand_date = date(int(y_str) if y_str else year, int(m_str), int(d_str))
+                sunday_date = get_sunday_of_week(cand_date)
+            except ValueError:
+                sunday_date = None
+
+            if sunday_date and sunday_date in valid_sundays_set:
+                current_sunday = sunday_date
+                # 同じ行の後ろに「: 田中、鈴木」のように名前があれば分解して追加
+                rest_clean = rest.strip()
+                if rest_clean and not re.match(r"^(\d+\s*票|\(\d+\))$", rest_clean):
+                    for part in re.split(r"[,、，/／]+", rest_clean):
+                        p = part.strip(" ・-•\t")
+                        if p:
+                            voters_by_date[current_sunday].append(p)
+                continue
+
+        if current_sunday is not None:
+            # 1行に複数名がカンマ/読点区切りで入っている場合も対応
+            for part in re.split(r"[,、，]+", line):
+                p = part.strip(" ・-•\t")
+                # 末尾の「(1票)」などを軽く除去
+                p = re.sub(r"\s*[（(]\d+票?[）)]$", "", p).strip()
+                if p:
+                    voters_by_date[current_sunday].append(p)
+
+    # 照合処理
+    parsed_by_date = []
+    unmatched_names_set: dict[str, list[str]] = defaultdict(list)
+
+    for d in month_sundays:
+        matched_ids = []
+        matched_seen = set()
+        unmatched_for_day = []
+        for voter in voters_by_date[d]:
+            user = _match_poll_voter_name(voter, matcher_entries)
+            if user:
+                if user.id not in matched_seen:
+                    matched_seen.add(user.id)
+                    matched_ids.append(
+                        {
+                            "staff_id": user.id,
+                            "staff_name": staff_name_map[user.id],
+                            "raw_name": voter,
+                        }
+                    )
+            else:
+                unmatched_for_day.append(voter)
+                d_iso = d.strftime("%Y-%m-%d")
+                if d_iso not in unmatched_names_set[voter]:
+                    unmatched_names_set[voter].append(d_iso)
+
+        parsed_by_date.append(
+            {
+                "date": d,
+                "iso": d.strftime("%Y-%m-%d"),
+                "label": f"{d.month}月{d.day}日（日）",
+                "matched": matched_ids,
+                "unmatched": unmatched_for_day,
+            }
+        )
+
+    return {
+        "year": year,
+        "month": month,
+        "month_sundays": month_sundays,
+        "parsed_by_date": parsed_by_date,
+        "unmatched_voters": [
+            {"raw_name": k, "dates": v} for k, v in unmatched_names_set.items()
+        ],
+        "staff_options": [
+            {"id": u.id, "name": staff_name_map[u.id]} for u in staff_users
+        ],
+    }
+
+
+def apply_line_poll_attendance(
+    year: int,
+    month: int,
+    present_by_date_iso: dict[str, list[int]],
+    mark_non_voters_absent: bool = True,
+) -> dict:
+    """
+    確認済みのLINE投票結果（1ヶ月分）を staff_attendances へ一括反映する。
+    投票が1件以上ある日曜日について、投票者を 'present'、
+    mark_non_voters_absent=True の場合は未投票スタッフを 'absent' として登録する。
+    """
+    month_sundays = get_sundays_in_month(year, month)
+    staff_users = [
+        u
+        for u in (
+            User.query.options(joinedload(User.staff_profile))
+            .filter(User.is_deleted.is_(False))
+            .all()
+        )
+        if not is_excluded_from_attendance(u)
+    ]
+    all_staff_ids = [u.id for u in staff_users]
+
+    updated_days = 0
+    present_total = 0
+    absent_total = 0
+
+    for d in month_sundays:
+        iso = d.strftime("%Y-%m-%d")
+        present_ids = set(present_by_date_iso.get(iso, []))
+        if not present_ids:
+            continue
+
+        updated_days += 1
+        for sid in all_staff_ids:
+            if sid in present_ids:
+                upsert_staff_attendance(
+                    staff_id=sid,
+                    lesson_date=d,
+                    status="present",
+                    source="line_poll",
+                    raw_message="LINE投票より取込",
+                )
+                present_total += 1
+            elif mark_non_voters_absent:
+                upsert_staff_attendance(
+                    staff_id=sid,
+                    lesson_date=d,
+                    status="absent",
+                    source="line_poll",
+                    raw_message="LINE投票（未投票→欠席）",
+                )
+                absent_total += 1
+
+    return {
+        "updated_days": updated_days,
+        "present_total": present_total,
+        "absent_total": absent_total,
+    }
+
+
+def get_active_attendance_staff() -> list[User]:
+    """出欠管理対象の全アクティブスタッフを昇順で返す。"""
+    return [
+        u
+        for u in (
+            User.query.options(joinedload(User.staff_profile))
+            .filter(User.is_deleted.is_(False))
+            .order_by(User.id.asc())
+            .all()
+        )
+        if not is_excluded_from_attendance(u)
+    ]
+
+
+def build_poll_summary(poll) -> dict:
+    """
+    AttendancePoll の対象日程に対するスタッフ別の回答状況と日別集計を返す。
+    """
+    weekday_ja = ["月", "火", "水", "木", "金", "土", "日"]
+    poll_dates = poll.get_dates()
+    staff_users = get_active_attendance_staff()
+
+    attendance_rows = (
+        StaffAttendance.query.filter(StaffAttendance.lesson_date.in_(poll_dates)).all()
+        if poll_dates
+        else []
+    )
+    att_map: dict[tuple[int, date], StaffAttendance] = {
+        (row.staff_id, row.lesson_date): row for row in attendance_rows
+    }
+
+    staff_rows = []
+    staff_responses_map: dict[str, dict[str, str]] = {}
+    answered_staff_count = 0
+    unanswered_staff_names = []
+
+    date_present: dict[date, list[str]] = {d: [] for d in poll_dates}
+    date_absent: dict[date, list[str]] = {d: [] for d in poll_dates}
+    date_unknown: dict[date, list[str]] = {d: [] for d in poll_dates}
+
+    for u in staff_users:
+        full_name = get_staff_display_name(u, surname_only=False)
+        short_name = get_staff_display_name(u, surname_only=True)
+        by_date: dict[str, str] = {}
+        answered_for_staff = 0
+
+        for d in poll_dates:
+            iso = d.strftime("%Y-%m-%d")
+            att = att_map.get((u.id, d))
+            st = att.status if att else "unknown"
+            by_date[iso] = st
+            if st == "present":
+                date_present[d].append(full_name)
+                answered_for_staff += 1
+            elif st == "absent":
+                date_absent[d].append(full_name)
+                answered_for_staff += 1
+            else:
+                date_unknown[d].append(full_name)
+
+        is_answered = answered_for_staff > 0
+        if is_answered:
+            answered_staff_count += 1
+        else:
+            unanswered_staff_names.append(full_name)
+
+        staff_responses_map[str(u.id)] = by_date
+        staff_rows.append(
+            {
+                "staff_id": u.id,
+                "name": full_name,
+                "short_name": short_name,
+                "answered_count": answered_for_staff,
+                "is_answered": is_answered,
+                "by_date": by_date,
+            }
+        )
+
+    dates_summary = []
+    for d in poll_dates:
+        iso = d.strftime("%Y-%m-%d")
+        wd = weekday_ja[d.weekday()]
+        dates_summary.append(
+            {
+                "date": d,
+                "iso": iso,
+                "weekday": wd,
+                "label": f"{d.month}月{d.day}日（{wd}）",
+                "short_label": f"{d.month}/{d.day}({wd})",
+                "present_list": date_present[d],
+                "absent_list": date_absent[d],
+                "unknown_list": date_unknown[d],
+                "present_count": len(date_present[d]),
+                "absent_count": len(date_absent[d]),
+                "unknown_count": len(date_unknown[d]),
+            }
+        )
+
+    return {
+        "dates": dates_summary,
+        "staff_rows": staff_rows,
+        "staff_responses_map": staff_responses_map,
+        "total_staff": len(staff_users),
+        "answered_staff_count": answered_staff_count,
+        "unanswered_staff_names": unanswered_staff_names,
+    }
+
+
+def save_poll_vote(
+    poll,
+    staff_id: int,
+    responses_by_iso: dict[str, str],
+    line_user_id: str | None = None,
+) -> int:
+    """
+    Web / LIFF 投票フォームからの回答を staff_attendances へ保存する。
+    """
+    active_ids = {u.id: u for u in get_active_attendance_staff()}
+    staff_user = active_ids.get(staff_id)
+    if not staff_user:
+        return 0
+
+    # LIFF経由で LINE userId が取得できた場合、未設定なら自動で紐付け
+    if line_user_id and not staff_user.line_user_id:
+        clean_lid = line_user_id.strip()
+        if clean_lid:
+            existing_owner = User.query.filter_by(line_user_id=clean_lid).first()
+            if not existing_owner:
+                staff_user.line_user_id = clean_lid
+                db.session.commit()
+
+    updated = 0
+    for d in poll.get_dates():
+        iso = d.strftime("%Y-%m-%d")
+        st = responses_by_iso.get(iso)
+        if st in ("present", "absent", "unknown"):
+            upsert_staff_attendance(
+                staff_id=staff_id,
+                lesson_date=d,
+                status=st,
+                source="line_poll",
+                raw_message=f"LINE投票: {poll.title}",
+                normalize_to_sunday=False,
+            )
+            updated += 1
+    return updated
 
 
 def get_assignment_students_for_date(target_date: date) -> list[Student]:

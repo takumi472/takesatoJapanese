@@ -647,6 +647,90 @@ def update_student_assignment():
     )
 
 
+
+@staff_bp.route("/attendance/import-poll", methods=["GET", "POST"])
+@login_required
+def import_line_poll():
+    """LINE標準「投票」の結果（1ヶ月分）をコピー＆ペーストで一括取り込みする画面"""
+    from collections import defaultdict
+    from app.staff.attendance_service import (
+        apply_line_poll_attendance,
+        get_sundays_in_month,
+        parse_line_poll_text,
+    )
+
+    if current_user.role != "admin":
+        flash("LINE投票を取り込む権限がありません。", "danger")
+        return redirect(url_for("staff.staff_attendance"))
+
+    month_str = (
+        request.form.get("month")
+        or request.args.get("month")
+        or datetime.now().strftime("%Y-%m")
+    )
+    try:
+        year_val, month_val = map(int, month_str.split("-"))
+    except Exception:
+        now_d = datetime.now().date()
+        year_val, month_val = now_d.year, now_d.month
+        month_str = f"{year_val}-{month_val:02d}"
+
+    month_sundays = get_sundays_in_month(year_val, month_val)
+    poll_template_text = "\n".join(
+        [f"{d.month}月{d.day}日（日）" for d in month_sundays]
+    )
+
+    raw_text = request.form.get("raw_text", "")
+    mark_non_voters_absent = request.form.get("mark_non_voters_absent", "1") == "1"
+    action = request.form.get("action", "")
+    preview_data = None
+
+    if request.method == "POST":
+        if action == "preview":
+            preview_data = parse_line_poll_text(raw_text, year_val, month_val)
+        elif action == "apply":
+            preview_data = parse_line_poll_text(raw_text, year_val, month_val)
+            present_by_date: dict[str, list[int]] = defaultdict(list)
+
+            # 1. 自動一致したスタッフを追加
+            for day_info in preview_data["parsed_by_date"]:
+                iso = day_info["iso"]
+                for m in day_info["matched"]:
+                    present_by_date[iso].append(m["staff_id"])
+
+            # 2. 未一致の投票者について、管理者がプルダウンで手動紐付けした分を追加
+            for idx, um in enumerate(preview_data["unmatched_voters"]):
+                mapped_id_raw = request.form.get(f"unmatched_map_{idx}", "").strip()
+                if mapped_id_raw.isdigit():
+                    mapped_id = int(mapped_id_raw)
+                    for iso in um["dates"]:
+                        present_by_date[iso].append(mapped_id)
+
+            res = apply_line_poll_attendance(
+                year=year_val,
+                month=month_val,
+                present_by_date_iso=dict(present_by_date),
+                mark_non_voters_absent=mark_non_voters_absent,
+            )
+            flash(
+                f"{year_val}年{month_val}月のLINE投票を取り込みました（対象{res['updated_days']}日 / 出席:{res['present_total']}件・欠席:{res['absent_total']}件）。",
+                "success",
+            )
+            return redirect(url_for("staff.staff_attendance", month=month_str))
+
+    return render_template(
+        "staff/import_poll.html",
+        current_month=month_str,
+        year=year_val,
+        month=month_val,
+        month_sundays=month_sundays,
+        poll_template_text=poll_template_text,
+        raw_text=raw_text,
+        mark_non_voters_absent=mark_non_voters_absent,
+        preview_data=preview_data,
+    )
+
+
 @staff_bp.route("/attendance/sync-line", methods=["POST"])
 @login_required
 def sync_line_attendance():
@@ -721,4 +805,357 @@ def share_line_assignments():
 
     return redirect(
         url_for("staff.student_assignments", date=target_date.strftime("%Y-%m-%d"))
+    )
+
+
+# ==========================================
+# LINE 出欠投票（Web / LIFF フォーム作成・送信・集計）
+# ==========================================
+@staff_bp.route("/polls", methods=["GET", "POST"])
+@login_required
+def attendance_polls():
+    """管理者向け: 1ヶ月分（または任意日程）のLINE出欠投票の作成・管理画面"""
+    import secrets
+    from app.models import AttendancePoll
+    from app.line_messaging import (
+        build_poll_public_url,
+        is_line_configured,
+        send_poll_to_line_group,
+    )
+    from app.staff.attendance_service import (
+        build_poll_summary,
+        get_sundays_in_month,
+    )
+
+    if current_user.role != "admin":
+        flash("出欠投票を作成する権限がありません。", "danger")
+        return redirect(url_for("staff.staff_attendance"))
+
+    month_str = (
+        request.form.get("month")
+        or request.args.get("month")
+        or datetime.now().strftime("%Y-%m")
+    )
+    try:
+        year_val, month_val = map(int, month_str.split("-"))
+    except Exception:
+        now_d = datetime.now().date()
+        year_val, month_val = now_d.year, now_d.month
+        month_str = f"{year_val}-{month_val:02d}"
+
+    month_sundays = get_sundays_in_month(year_val, month_val)
+
+    if request.method == "POST":
+        title = (request.form.get("title") or "").strip()
+        if not title:
+            title = f"{year_val}年{month_val}月 スタッフ出欠投票"
+        description = (request.form.get("description") or "").strip() or None
+        deadline = _parse_date_or_none(request.form.get("deadline"))
+
+        selected_dates = set()
+        for d_str in request.form.getlist("dates"):
+            parsed = _parse_date_or_none(d_str.strip())
+            if parsed:
+                selected_dates.add(parsed)
+
+        # 任意の追加日程（カンマ・改行区切り、または追加日付入力）
+        for extra_str in request.form.getlist("extra_dates"):
+            parsed = _parse_date_or_none(extra_str.strip())
+            if parsed:
+                selected_dates.add(parsed)
+
+        if not selected_dates:
+            flash("対象日程を1日以上選択してください。", "danger")
+            return redirect(url_for("staff.attendance_polls", month=month_str))
+
+        sorted_dates_iso = [d.strftime("%Y-%m-%d") for d in sorted(selected_dates)]
+        first_date = sorted(selected_dates)[0]
+
+        poll = AttendancePoll(
+            token=secrets.token_urlsafe(18),
+            title=title,
+            description=description,
+            target_year=first_date.year,
+            target_month=first_date.month,
+            dates_json=json.dumps(sorted_dates_iso),
+            deadline=deadline,
+            is_closed=False,
+            created_by=current_user.id,
+        )
+        db.session.add(poll)
+        db.session.commit()
+
+        send_now = request.form.get("send_to_line") == "1"
+        if send_now:
+            poll_url = build_poll_public_url(
+                poll.token, fallback_base_url=request.url_root
+            )
+            ok, status = send_poll_to_line_group(poll, poll_url, is_reminder=False)
+            if ok:
+                poll.sent_to_line_at = datetime.utcnow()
+                db.session.commit()
+                flash(
+                    f"投票「{poll.title}」を作成し、LINEグループへ送信しました。",
+                    "success",
+                )
+            elif status == "not_configured":
+                flash(
+                    f"投票「{poll.title}」を作成しました（LINE通知の環境変数が未設定のため未送信）。",
+                    "warning",
+                )
+            else:
+                flash(
+                    f"投票「{poll.title}」を作成しましたが、LINE送信に失敗しました: {status}",
+                    "warning",
+                )
+        else:
+            flash(f"投票「{poll.title}」を作成しました。", "success")
+
+        return redirect(url_for("staff.attendance_polls", month=month_str))
+
+    polls = AttendancePoll.query.order_by(AttendancePoll.created_at.desc()).all()
+    poll_items = []
+    for p in polls:
+        summary = build_poll_summary(p)
+        poll_items.append(
+            {
+                "poll": p,
+                "dates": summary["dates"],
+                "answered_count": summary["answered_staff_count"],
+                "total_staff": summary["total_staff"],
+                "public_url": build_poll_public_url(
+                    p.token, fallback_base_url=request.url_root
+                ),
+            }
+        )
+
+    # 前月・翌月
+    prev_month = (
+        f"{year_val - 1}-12" if month_val == 1 else f"{year_val}-{month_val - 1:02d}"
+    )
+    next_month = (
+        f"{year_val + 1}-01" if month_val == 12 else f"{year_val}-{month_val + 1:02d}"
+    )
+
+    return render_template(
+        "staff/polls.html",
+        current_month=month_str,
+        prev_month=prev_month,
+        next_month=next_month,
+        year=year_val,
+        month=month_val,
+        month_sundays=month_sundays,
+        default_title=f"{year_val}年{month_val}月 スタッフ出欠投票",
+        poll_items=poll_items,
+        line_configured=is_line_configured(),
+        liff_configured=bool((os.environ.get("LINE_LIFF_ID") or "").strip()),
+    )
+
+
+@staff_bp.route("/polls/<int:poll_id>/send-line", methods=["POST"])
+@login_required
+def send_attendance_poll_to_line(poll_id):
+    """作成済みの出欠投票をLINEグループへ送信（またはリマインド再送）する"""
+    from app.models import AttendancePoll
+    from app.line_messaging import build_poll_public_url, send_poll_to_line_group
+
+    if current_user.role != "admin":
+        flash("LINEグループへ送信する権限がありません。", "danger")
+        return redirect(url_for("staff.staff_attendance"))
+
+    poll = AttendancePoll.query.get_or_404(poll_id)
+    is_reminder = bool(poll.sent_to_line_at)
+    poll_url = build_poll_public_url(poll.token, fallback_base_url=request.url_root)
+    ok, status = send_poll_to_line_group(poll, poll_url, is_reminder=is_reminder)
+
+    if ok:
+        poll.sent_to_line_at = datetime.utcnow()
+        db.session.commit()
+        label = "リマインド送信" if is_reminder else "送信"
+        flash(f"「{poll.title}」をLINEグループへ{label}しました。", "success")
+    elif status == "not_configured":
+        flash(
+            "LINE通知の環境変数（LINE_CHANNEL_ACCESS_TOKEN / LINE_GROUP_ID）が未設定です。",
+            "warning",
+        )
+    else:
+        flash(f"LINE送信に失敗しました: {status}", "danger")
+
+    return redirect(
+        url_for(
+            "staff.attendance_polls",
+            month=f"{poll.target_year}-{poll.target_month:02d}",
+        )
+    )
+
+
+@staff_bp.route("/polls/<int:poll_id>/toggle-close", methods=["POST"])
+@login_required
+def toggle_attendance_poll_close(poll_id):
+    """出欠投票の締切 / 再開を切り替える"""
+    from app.models import AttendancePoll
+
+    if current_user.role != "admin":
+        flash("投票を変更する権限がありません。", "danger")
+        return redirect(url_for("staff.staff_attendance"))
+
+    poll = AttendancePoll.query.get_or_404(poll_id)
+    poll.is_closed = not poll.is_closed
+    db.session.commit()
+    state_label = "締切" if poll.is_closed else "受付再開"
+    flash(f"「{poll.title}」を{state_label}にしました。", "info")
+    return redirect(
+        url_for(
+            "staff.attendance_polls",
+            month=f"{poll.target_year}-{poll.target_month:02d}",
+        )
+    )
+
+
+@staff_bp.route("/polls/<int:poll_id>/delete", methods=["POST"])
+@login_required
+def delete_attendance_poll(poll_id):
+    """出欠投票を削除する（登録済みの出欠データは保持）"""
+    from app.models import AttendancePoll
+
+    if current_user.role != "admin":
+        flash("投票を削除する権限がありません。", "danger")
+        return redirect(url_for("staff.staff_attendance"))
+
+    poll = AttendancePoll.query.get_or_404(poll_id)
+    month_str = f"{poll.target_year}-{poll.target_month:02d}"
+    title = poll.title
+    db.session.delete(poll)
+    db.session.commit()
+    flash(f"投票「{title}」を削除しました（反映済みの出欠表データは保持されています）。", "info")
+    return redirect(url_for("staff.attendance_polls", month=month_str))
+
+
+@staff_bp.route("/polls/liff", methods=["GET"])
+def liff_attendance_poll_entry():
+    """LIFF エントリーポイント: poll パラメータまたは最新受付中の投票へリダイレクトする"""
+    from urllib.parse import parse_qs
+    from app.models import AttendancePoll
+
+    token = (request.args.get("poll") or "").strip()
+    if not token:
+        liff_state = (request.args.get("liff.state") or "").strip()
+        if liff_state:
+            qs = parse_qs(liff_state.lstrip("?/"))
+            token = (qs.get("poll") or [""])[0].strip()
+
+    if token:
+        return redirect(url_for("staff.vote_attendance_poll", token=token))
+
+    latest_open = (
+        AttendancePoll.query.filter_by(is_closed=False)
+        .order_by(AttendancePoll.created_at.desc())
+        .first()
+    )
+    if latest_open:
+        return redirect(url_for("staff.vote_attendance_poll", token=latest_open.token))
+
+    flash("現在受付中の出欠投票はありません。", "info")
+    return redirect(url_for("auth.login"))
+
+
+@staff_bp.route("/polls/<token>", methods=["GET", "POST"])
+def vote_attendance_poll(token):
+    """スタッフ・管理者向け: LINEから開く出欠投票回答＆リアルタイム集計ページ"""
+    from app.models import AttendancePoll
+    from app.staff.attendance_service import build_poll_summary, save_poll_vote
+
+    poll = AttendancePoll.query.filter_by(token=token).first_or_404()
+
+    if request.method == "POST":
+        if poll.is_closed:
+            flash("この投票は締め切られています。", "warning")
+            return redirect(url_for("staff.vote_attendance_poll", token=token))
+
+        staff_id = request.form.get("staff_id", type=int)
+        line_user_id = (request.form.get("line_user_id") or "").strip() or None
+
+        if not staff_id:
+            flash("お名前（スタッフ名）を選択してください。", "danger")
+            return redirect(url_for("staff.vote_attendance_poll", token=token))
+
+        responses_by_iso = {}
+        for d in poll.get_dates():
+            iso = d.strftime("%Y-%m-%d")
+            val = request.form.get(f"status_{iso}", "").strip()
+            if val in ("present", "absent", "unknown"):
+                responses_by_iso[iso] = val
+
+        updated = save_poll_vote(
+            poll=poll,
+            staff_id=staff_id,
+            responses_by_iso=responses_by_iso,
+            line_user_id=line_user_id,
+        )
+        if updated > 0:
+            flash("出欠の回答を保存しました。ご協力ありがとうございます！", "success")
+        else:
+            flash("回答の保存に失敗しました。スタッフ選択を確認してください。", "danger")
+
+        return redirect(
+            url_for("staff.vote_attendance_poll", token=token, staff_id=staff_id, saved=1)
+        )
+
+    summary = build_poll_summary(poll)
+    valid_staff_ids = {row["staff_id"] for row in summary["staff_rows"]}
+
+    preselected_staff_id = request.args.get("staff_id", type=int)
+    if preselected_staff_id not in valid_staff_ids:
+        preselected_staff_id = None
+    if (
+        preselected_staff_id is None
+        and current_user.is_authenticated
+        and current_user.id in valid_staff_ids
+    ):
+        preselected_staff_id = current_user.id
+
+    liff_id = (os.environ.get("LINE_LIFF_ID") or "").strip()
+
+    return render_template(
+        "staff/poll_vote.html",
+        poll=poll,
+        summary=summary,
+        preselected_staff_id=preselected_staff_id,
+        saved=request.args.get("saved") == "1",
+        liff_id=liff_id,
+        is_admin=current_user.is_authenticated and current_user.role == "admin",
+        poll_month=f"{poll.target_year}-{poll.target_month:02d}",
+    )
+
+
+@staff_bp.route("/polls/<token>/resolve-liff", methods=["POST"])
+def resolve_liff_staff(token):
+    """LIFF SDKで取得した LINE userId / displayName からスタッフを自動特定するAPI"""
+    from flask import jsonify
+    from app.models import AttendancePoll
+    from app.staff.attendance_service import (
+        find_staff_by_line_identity,
+        get_staff_display_name,
+    )
+
+    AttendancePoll.query.filter_by(token=token).first_or_404()
+    data = request.get_json(silent=True) or {}
+    line_user_id = (data.get("line_user_id") or "").strip() or None
+    display_name = (data.get("display_name") or "").strip() or None
+
+    user = find_staff_by_line_identity(
+        line_user_id=line_user_id, display_name=display_name
+    )
+    if not user:
+        return jsonify({"matched": False}), 200
+
+    return (
+        jsonify(
+            {
+                "matched": True,
+                "staff_id": user.id,
+                "staff_name": get_staff_display_name(user, surname_only=False),
+            }
+        ),
+        200,
     )
