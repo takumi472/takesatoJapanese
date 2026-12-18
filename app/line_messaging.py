@@ -424,8 +424,11 @@ def send_poll_to_line_group(
     システムで作成した1ヶ月分（または任意日程）の出欠投票リンクを
     Flex Message として LINE グループへ送信する。
     """
+    from app.holidays import get_holiday_dates
+
     weekday_ja = ["月", "火", "水", "木", "金", "土", "日"]
-    poll_dates = poll.get_dates()
+    holidays = get_holiday_dates()
+    poll_dates = [d for d in poll.get_dates() if d not in holidays]
     date_labels = [
         f"{d.month}/{d.day}({weekday_ja[d.weekday()]})" for d in poll_dates
     ]
@@ -688,9 +691,17 @@ def line_webhook():
             _log_line(f"Event[{idx}] ignored (not text message or postback)")
             continue
 
+        from app.holidays import is_holiday
+
         if not status or not target_sunday or not user_id:
             _log_line(
                 f"Event[{idx}] skipped storage: status={status}, target_sunday={target_sunday}, user_id={user_id}"
+            )
+            continue
+
+        if is_holiday(target_sunday):
+            _log_line(
+                f"Event[{idx}] skipped storage: target_sunday={target_sunday} is a holiday (holidays.txt)"
             )
             continue
 
@@ -800,9 +811,12 @@ def cron_send_attendance_check():
     if not _verify_cron_request():
         return jsonify({"status": "error", "message": "Unauthorized"}), 401
 
+    from app.holidays import is_holiday
     from app.staff.attendance_service import get_sunday_of_week
 
     target_sunday = get_sunday_of_week(datetime.now().date())
+    if is_holiday(target_sunday):
+        return jsonify({"status": "skipped", "reason": "holiday", "target_date": target_sunday.strftime("%Y-%m-%d")}), 200
     ok, status = send_attendance_check_to_line_group(target_sunday)
     code = 200 if ok else 500
     return (
@@ -825,6 +839,7 @@ def cron_share_assignments():
     if not _verify_cron_request():
         return jsonify({"status": "error", "message": "Unauthorized"}), 401
 
+    from app.holidays import is_holiday
     from app.staff.attendance_service import (
         build_staff_attendance_and_assignments,
         get_sunday_of_week,
@@ -832,6 +847,8 @@ def cron_share_assignments():
     )
 
     target_sunday = get_sunday_of_week(datetime.now().date())
+    if is_holiday(target_sunday):
+        return jsonify({"status": "skipped", "reason": "holiday", "target_date": target_sunday.strftime("%Y-%m-%d")}), 200
     sync_result = sync_unmatched_line_attendance(target_sunday)
     data = build_staff_attendance_and_assignments(target_sunday)
     ok, status = send_assignment_summary_to_line_group(target_sunday, data)

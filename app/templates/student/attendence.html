@@ -121,6 +121,13 @@
         </div>
     </div>
 
+    {% if is_holiday_date %}
+    <div class="alert alert-warning py-2 px-3 small mb-3 shadow-sm no-print" role="alert">
+        <i class="bi bi-calendar-x-fill me-1"></i>
+        <strong>{{ target_date.strftime('%Y年%m月%d日') }}</strong> はお休み（<code>holidays.txt</code>{% if holiday_reason %}：{{ holiday_reason }}{% endif %}）のため、出席表の対象外です。
+    </div>
+    {% endif %}
+
     {% if students %}
     <div class="table-responsive bg-white rounded shadow-sm border mb-5">
         <table class="table table-bordered table-hover align-middle mb-0 text-nowrap">

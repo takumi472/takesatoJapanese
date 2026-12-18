@@ -274,6 +274,11 @@
             </div>
             <div class="mt-1 small text-muted">
                 全{{ month_sundays | length }}回の日曜日 ｜ 選択中: <strong>{{ target_date.strftime('%Y年%m月%d日') }}（日）</strong>
+                {% if month_holidays %}
+                <span class="ms-2 badge bg-warning-subtle text-dark border">
+                    お休み除外: {% for h in month_holidays %}{{ h.label }}{% if h.reason %}({{ h.reason }}){% endif %}{% if not loop.last %}・{% endif %}{% endfor %}
+                </span>
+                {% endif %}
             </div>
         </div>
 
@@ -306,6 +311,13 @@
             {% endfor %}
         {% endif %}
     {% endwith %}
+
+    {% if is_holiday_date %}
+    <div class="alert alert-warning shadow-sm" role="alert">
+        <i class="bi bi-calendar-x-fill me-1"></i>
+        <strong>{{ target_date.strftime('%Y年%m月%d日') }}</strong> はお休み（<code>holidays.txt</code>{% if holiday_reason %}：{{ holiday_reason }}{% endif %}）のため、出欠の対象外です。
+    </div>
+    {% endif %}
 
     <!-- サマリーカード（選択中の日曜日） -->
     <div class="row g-2 g-md-3 mb-3 mb-md-4">

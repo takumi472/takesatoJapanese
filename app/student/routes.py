@@ -342,27 +342,35 @@ def get_attendance_dates(target_date, count=4):
     DBに過去の日曜日の学習記録があればその日付を採用し、
     足りない場合は過去に遡って 7 日刻み（毎週日曜日）で補完する。
     """
+    from app.holidays import get_holiday_dates
+
     target_date = get_sunday_of_week(target_date)
+    holidays = get_holiday_dates()
 
     distinct_dates = (
         db.session.query(LearningRecord.lesson_date)
         .filter(LearningRecord.lesson_date <= target_date)
         .distinct()
         .order_by(LearningRecord.lesson_date.desc())
-        .limit(count * 2)
+        .limit(count * 4)
         .all()
     )
-    # 日曜日（weekday == 6）の日付のみを抽出
-    found_dates = [d[0] for d in distinct_dates if d[0].weekday() == 6][:count]
+    # 日曜日（weekday == 6）かつお休み日（holidays.txt）以外の日付のみを抽出
+    found_dates = [
+        d[0] for d in distinct_dates if d[0].weekday() == 6 and d[0] not in holidays
+    ][:count]
 
-    if not found_dates or target_date not in found_dates:
+    if target_date not in holidays and target_date not in found_dates:
         found_dates.insert(0, target_date)
         found_dates = found_dates[:count]
 
-    needed = count - len(found_dates)
-    oldest = found_dates[-1] if found_dates else target_date
-    for i in range(1, needed + 1):
-        found_dates.append(oldest - timedelta(days=7 * i))
+    cur = found_dates[-1] if found_dates else target_date
+    steps = 0
+    while len(found_dates) < count and steps < 52:
+        cur = cur - timedelta(days=7)
+        steps += 1
+        if cur not in holidays and cur not in found_dates:
+            found_dates.append(cur)
 
     found_dates.sort()
     return found_dates
@@ -412,6 +420,8 @@ def get_attendance_matrix(student_ids, dates):
 @student_bp.route("/attendance")
 @login_required
 def attendance_list():
+    from app.holidays import get_holiday_reason, is_holiday, step_non_holiday_sunday
+
     # 1. クエリパラメータから日付を取得（毎週日曜日のレッスン日に自動補正）
     date_str = request.args.get("date")
     if date_str:
@@ -422,6 +432,8 @@ def attendance_list():
             target_date = get_sunday_of_week(datetime.now().date())
     else:
         target_date = get_sunday_of_week(datetime.now().date())
+        if is_holiday(target_date):
+            target_date = step_non_holiday_sunday(target_date, direction=1)
 
     dates = get_attendance_dates(target_date, count=4)
     date_columns = [
@@ -480,14 +492,16 @@ def attendance_list():
 
     fiscal_year = get_fiscal_year(target_date)
 
-    prev_sunday = target_date - timedelta(days=7)
-    next_sunday = target_date + timedelta(days=7)
+    prev_sunday = step_non_holiday_sunday(target_date, direction=-1)
+    next_sunday = step_non_holiday_sunday(target_date, direction=1)
 
     return render_template(
         "student/attendence.html",
         target_date=target_date,
         prev_sunday=prev_sunday,
         next_sunday=next_sunday,
+        is_holiday_date=is_holiday(target_date),
+        holiday_reason=get_holiday_reason(target_date),
         fiscal_year=fiscal_year,
         students=students_query,
         date_columns=date_columns,

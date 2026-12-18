@@ -7,6 +7,12 @@ from sqlalchemy.orm import joinedload
 
 from app import db
 from app.crypto import decrypt_value
+from app.holidays import (
+    get_holiday_dates,
+    get_holiday_reason,
+    get_holidays_in_month,
+    is_holiday,
+)
 from app.models import (
     LearningRecord,
     LineAttendanceLog,
@@ -29,15 +35,22 @@ def get_sunday_of_week(d: date) -> date:
     return d + timedelta(days=days_to_add)
 
 
-def get_sundays_in_month(year: int, month: int) -> list[date]:
-    """指定された年・月に含まれる全ての日曜日（昇順）を返す。"""
+def get_sundays_in_month(
+    year: int, month: int, include_holidays: bool = False
+) -> list[date]:
+    """
+    指定された年・月に含まれる全ての日曜日（昇順）を返す。
+    include_holidays=False（デフォルト）の場合、app/common/holidays.txt のお休み日を除外する。
+    """
     first_day = date(year, month, 1)
     # 最初の曜日から最初の日曜日までの日数 (月=0..日=6)
     offset = (6 - first_day.weekday()) % 7
     cur = first_day + timedelta(days=offset)
+    holidays = set() if include_holidays else get_holiday_dates()
     sundays = []
     while cur.month == month:
-        sundays.append(cur)
+        if cur not in holidays:
+            sundays.append(cur)
         cur += timedelta(days=7)
     return sundays
 
@@ -234,10 +247,12 @@ def upsert_staff_attendance(
     source: str = "manual",
     raw_message: str | None = None,
     normalize_to_sunday: bool = True,
-) -> StaffAttendance:
-    """指定スタッフ・指定日の出欠レコードを作成または更新する。"""
+) -> StaffAttendance | None:
+    """指定スタッフ・指定日の出欠レコードを作成または更新する（お休み日は対象外として無視）。"""
     if normalize_to_sunday:
         lesson_date = get_sunday_of_week(lesson_date)
+    if is_holiday(lesson_date):
+        return None
     if status not in ("present", "absent", "unknown"):
         status = "unknown"
 
@@ -609,9 +624,11 @@ def get_active_attendance_staff() -> list[User]:
 def build_poll_summary(poll) -> dict:
     """
     AttendancePoll の対象日程に対するスタッフ別の回答状況と日別集計を返す。
+    holidays.txt に記載されたお休み日は自動的に除外する。
     """
     weekday_ja = ["月", "火", "水", "木", "金", "土", "日"]
-    poll_dates = poll.get_dates()
+    holidays = get_holiday_dates()
+    poll_dates = [d for d in poll.get_dates() if d not in holidays]
     staff_users = get_active_attendance_staff()
 
     attendance_rows = (
@@ -723,8 +740,11 @@ def save_poll_vote(
                 staff_user.line_user_id = clean_lid
                 db.session.commit()
 
+    holidays = get_holiday_dates()
     updated = 0
     for d in poll.get_dates():
+        if d in holidays:
+            continue
         iso = d.strftime("%Y-%m-%d")
         st = responses_by_iso.get(iso)
         if st in ("present", "absent", "unknown"):
@@ -1216,6 +1236,9 @@ def build_staff_attendance_and_assignments(target_date: date) -> dict:
 
     return {
         "target_date": target_date,
+        "is_holiday_date": is_holiday(target_date),
+        "holiday_reason": get_holiday_reason(target_date),
+        "month_holidays": get_holidays_in_month(target_date.year, target_date.month),
         "month_sundays": month_sundays,
         "monthly_date_counts": monthly_date_counts,
         "staff_attendance_list": staff_attendance_list,

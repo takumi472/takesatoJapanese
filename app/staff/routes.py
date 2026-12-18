@@ -479,11 +479,22 @@ def staff_attendance():
         try:
             year_val, month_val = map(int, month_str.split("-"))
             month_sundays_tmp = get_sundays_in_month(year_val, month_val)
-            target_date = month_sundays_tmp[0]
+            if month_sundays_tmp:
+                target_date = month_sundays_tmp[0]
+            else:
+                all_sundays = get_sundays_in_month(
+                    year_val, month_val, include_holidays=True
+                )
+                target_date = all_sundays[0] if all_sundays else _parse_target_sunday(None)
         except Exception:
             target_date = _parse_target_sunday(None)
     else:
         target_date = _parse_target_sunday(date_str)
+        if not date_str:
+            from app.holidays import is_holiday, step_non_holiday_sunday
+
+            if is_holiday(target_date):
+                target_date = step_non_holiday_sunday(target_date, direction=1)
 
     data = build_staff_attendance_and_assignments(target_date)
 
@@ -511,6 +522,9 @@ def staff_attendance():
         prev_month=prev_month,
         next_month=next_month,
         month_sundays=data["month_sundays"],
+        month_holidays=data["month_holidays"],
+        is_holiday_date=data["is_holiday_date"],
+        holiday_reason=data["holiday_reason"],
         monthly_date_counts=data["monthly_date_counts"],
         staff_attendance_list=data["staff_attendance_list"],
         assignments=data["assignments"],
@@ -547,6 +561,17 @@ def update_staff_attendance():
             url_for("staff.staff_attendance", date=return_date.strftime("%Y-%m-%d"))
         )
 
+    from app.holidays import is_holiday
+
+    if is_holiday(target_date):
+        flash(
+            f"{target_date.month}月{target_date.day}日はお休み（holidays.txt）のため出欠対象外です。",
+            "warning",
+        )
+        return redirect(
+            url_for("staff.staff_attendance", date=return_date.strftime("%Y-%m-%d"))
+        )
+
     upsert_staff_attendance(
         staff_id=staff_id,
         lesson_date=target_date,
@@ -567,21 +592,26 @@ def update_staff_attendance():
 @login_required
 def student_assignments():
     """生徒自動担当割ふりページ（欠席スタッフの生徒を過去担当へ自動再割当）"""
-    from datetime import timedelta
+    from app.holidays import is_holiday, step_non_holiday_sunday
     from app.line_messaging import is_line_configured
     from app.staff.attendance_service import build_staff_attendance_and_assignments
 
-    target_date = _parse_target_sunday(request.args.get("date"))
+    date_str = request.args.get("date")
+    target_date = _parse_target_sunday(date_str)
+    if not date_str and is_holiday(target_date):
+        target_date = step_non_holiday_sunday(target_date, direction=1)
     data = build_staff_attendance_and_assignments(target_date)
 
-    prev_sunday = target_date - timedelta(days=7)
-    next_sunday = target_date + timedelta(days=7)
+    prev_sunday = step_non_holiday_sunday(target_date, direction=-1)
+    next_sunday = step_non_holiday_sunday(target_date, direction=1)
 
     return render_template(
         "staff/assignments.html",
         target_date=target_date,
         prev_sunday=prev_sunday,
         next_sunday=next_sunday,
+        is_holiday_date=data["is_holiday_date"],
+        holiday_reason=data["holiday_reason"],
         month_sundays=data["month_sundays"],
         assignments=data["assignments"],
         staff_groups=data["staff_groups"],
@@ -864,8 +894,22 @@ def attendance_polls():
             if parsed:
                 selected_dates.add(parsed)
 
+        # holidays.txt に記載されたお休み日を除外
+        from app.holidays import get_holiday_dates
+
+        holiday_dates = get_holiday_dates()
+        excluded_holidays = sorted(d for d in selected_dates if d in holiday_dates)
+        selected_dates = {d for d in selected_dates if d not in holiday_dates}
+
+        if excluded_holidays:
+            ex_labels = "・".join(f"{d.month}/{d.day}" for d in excluded_holidays)
+            flash(
+                f"お休み設定（holidays.txt）の日程（{ex_labels}）は投票対象から除外しました。",
+                "info",
+            )
+
         if not selected_dates:
-            flash("対象日程を1日以上選択してください。", "danger")
+            flash("対象日程を1日以上選択してください（お休み日以外）。", "danger")
             return redirect(url_for("staff.attendance_polls", month=month_str))
 
         sorted_dates_iso = [d.strftime("%Y-%m-%d") for d in sorted(selected_dates)]
@@ -937,6 +981,8 @@ def attendance_polls():
         f"{year_val + 1}-01" if month_val == 12 else f"{year_val}-{month_val + 1:02d}"
     )
 
+    from app.holidays import get_holidays_in_month
+
     return render_template(
         "staff/polls.html",
         current_month=month_str,
@@ -945,6 +991,7 @@ def attendance_polls():
         year=year_val,
         month=month_val,
         month_sundays=month_sundays,
+        month_holidays=get_holidays_in_month(year_val, month_val),
         default_title=f"{year_val}年{month_val}月 スタッフ出欠投票",
         poll_items=poll_items,
         line_configured=is_line_configured(),
