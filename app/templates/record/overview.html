@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>学習記録リスト（スタッフ別） - 武里日本語教室</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/icon-192.png') }}?v=1">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
+    <style>
+        body {
+            background-color: #f0ebf8;
+            color: #202124;
+            font-family: 'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', Meiryo, sans-serif;
+        }
+        .main-container {
+            max-width: 1200px;
+            margin: 24px auto 60px auto;
+            padding: 0 15px;
+        }
+        .page-header {
+            background-color: #fff;
+            border-top: 8px solid #673ab7;
+            border-radius: 8px;
+            padding: 20px 24px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .staff-group-card {
+            background: #fff;
+            border: 1px solid #e0dce8;
+            border-radius: 8px;
+            margin-bottom: 12px;
+            overflow: hidden;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+        }
+        .staff-group-header {
+            background: #f8f5fc;
+            padding: 11px 14px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid #ede7f6;
+            user-select: none;
+        }
+        .staff-group-header:hover {
+            background: #f0ebf8;
+        }
+        .staff-group-header.is-me {
+            background: #ede7f6;
+            border-left: 4px solid #673ab7;
+        }
+        .student-entry {
+            border-bottom: 1px solid #f1f3f5;
+        }
+        .student-entry:last-child {
+            border-bottom: none;
+        }
+        .student-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 10px 14px;
+            cursor: pointer;
+            transition: background-color 0.15s ease;
+        }
+        .student-item:hover {
+            background-color: #f8f5ff;
+        }
+        .student-item.active {
+            background-color: #ede7f6;
+            border-left: 4px solid #673ab7;
+            padding-left: 10px;
+        }
+        .student-item-main {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 0;
+            flex: 1 1 auto;
+            overflow: hidden;
+        }
+        .student-item-text {
+            min-width: 0;
+            flex: 1 1 auto;
+            overflow: hidden;
+        }
+        .mobile-student-accordion {
+            background: #faf8fe;
+            border-top: 1px solid #e5dcf5;
+            padding: 12px;
+            display: none;
+        }
+        .mobile-student-accordion.open {
+            display: block;
+        }
+        .mobile-student-accordion .detail-card {
+            padding: 14px;
+            margin-bottom: 10px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+            border: 1px solid #ebe5f5;
+        }
+        .mobile-student-accordion .detail-card:last-child {
+            margin-bottom: 0;
+        }
+        .staff-thumb {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 1px solid #d1c4e9;
+            flex-shrink: 0;
+        }
+        .staff-thumb-placeholder {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            background: #ede7f6;
+            color: #673ab7;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1rem;
+            flex-shrink: 0;
+        }
+        .staff-mini-thumb {
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 1px solid #d1c4e9;
+            vertical-align: middle;
+        }
+        .student-thumb {
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 1px solid #dee2e6;
+            flex-shrink: 0;
+        }
+        .student-thumb-placeholder {
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            background: #e9ecef;
+            color: #6c757d;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        .detail-panel {
+            position: sticky;
+            top: 18px;
+        }
+        .detail-card {
+            background: #fff;
+            border-radius: 10px;
+            padding: 20px 22px;
+            margin-bottom: 16px;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.06);
+        }
+        .detail-avatar {
+            width: 60px;
+            height: 60px;
+            border-radius: 10px;
+            object-fit: cover;
+            border: 1px solid #dee2e6;
+        }
+        .detail-avatar-placeholder {
+            width: 60px;
+            height: 60px;
+            border-radius: 10px;
+            background: #f0ebf8;
+            color: #673ab7;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.6rem;
+        }
+        .record-content-box {
+            background: #faf9fc;
+            border: 1px solid #e6e0f0;
+            border-radius: 8px;
+            padding: 14px 16px;
+            white-space: pre-wrap;
+            font-size: 0.94rem;
+            line-height: 1.65;
+        }
+        .textbook-completed-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 6px 10px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: 1px solid #d1e7dd;
+            background: #f4fbf7;
+            margin-bottom: 8px;
+        }
+        .textbook-current-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 6px 10px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: 1px solid #d1c4e9;
+            background: #f8f5fc;
+        }
+        .badge-purple {
+            background-color: #673ab7;
+            color: #fff;
+        }
+        @media (max-width: 991.98px) {
+            .detail-panel {
+                position: static;
+            }
+        }
+        @media (max-width: 576px) {
+            .main-container {
+                margin: 10px auto 36px auto;
+                padding: 0 10px;
+            }
+            .page-header, .detail-card {
+                padding: 14px 12px;
+            }
+            input {
+                font-size: 16px !important;
+            }
+        }
+    </style>
+</head>
+<body>
+<div class="main-container">
+    <!-- ヘッダー -->
+    <div class="page-header d-flex justify-content-between align-items-center flex-wrap gap-3">
+        <div>
+            <div class="d-flex align-items-center gap-2">
+                <a href="{{ url_for('auth.dashboard') }}" class="btn btn-outline-secondary btn-sm flex-shrink-0" title="ダッシュボードへ">
+                    <i class="bi bi-house-door-fill"></i>
+                </a>
+                <h1 class="h4 mb-0 fw-bold">学習記録リスト（スタッフ別）</h1>
+            </div>
+            <div class="small text-muted mt-1">
+                担当スタッフ {{ total_staff_groups }}名 ｜ 受講生 {{ total_students }}名（生徒を選択すると最新の学習記録と完了テキストを表示します）
+            </div>
+        </div>
+
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <div class="input-group input-group-sm" style="min-width: 230px;">
+                <span class="input-group-text bg-white"><i class="bi bi-search text-muted"></i></span>
+                <input type="text" id="filterInput" class="form-control" placeholder="スタッフ名・生徒名で検索..." oninput="filterGroups()">
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-3 g-lg-4">
+        <!-- 左ペイン: スタッフごとの生徒グループ一覧 -->
+        <div class="col-12 col-lg-5">
+            {% if staff_groups %}
+                {% for grp in staff_groups %}
+                <div class="staff-group-card" data-staff-name="{{ grp.staff_name | lower }}">
+                    <div class="staff-group-header {% if grp.is_current_user %}is-me{% endif %}" onclick="toggleGroup(this)">
+                        <div class="d-flex align-items-center gap-2 min-w-0">
+                            {% if grp.staff_photo_path %}
+                                <img src="{{ grp.staff_photo_path }}" class="staff-thumb" alt="{{ grp.staff_name }}">
+                            {% else %}
+                                <div class="staff-thumb-placeholder"><i class="bi bi-person-badge-fill"></i></div>
+                            {% endif %}
+                            <span class="fw-bold text-truncate">{{ grp.staff_name }}</span>
+                            {% if grp.is_current_user %}
+                                <span class="badge badge-purple flex-shrink-0" style="font-size: 0.7rem;">あなた</span>
+                            {% endif %}
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="badge bg-white text-dark border">{{ grp.students | length }}名</span>
+                            <i class="bi bi-chevron-right text-muted toggle-icon"></i>
+                        </div>
+                    </div>
+
+                    <div class="staff-group-body" style="display: none;">
+                        {% for st in grp.students %}
+                        <div class="student-entry" data-student-id="{{ st.id }}" data-student-name="{{ st.name | lower }}">
+                            <div class="student-item {% if selected_student_id == st.id %}active{% endif %}"
+                                 data-student-id="{{ st.id }}"
+                                 onclick="selectStudent({{ st.id }}, true)">
+                                <div class="student-item-main">
+                                    {% if st.face_photo_path %}
+                                        <img src="{{ st.face_photo_path }}" class="student-thumb" alt="{{ st.name }}">
+                                    {% else %}
+                                        <div class="student-thumb-placeholder"><i class="bi bi-person-fill"></i></div>
+                                    {% endif %}
+                                    <div class="student-item-text">
+                                        <div class="fw-bold d-flex align-items-center gap-1" style="font-size: 0.94rem;">
+                                            <span class="text-truncate">{{ st.name }}</span>
+                                            {% if st.jlpt_level %}
+                                                <span class="badge bg-light text-secondary border fw-normal flex-shrink-0" style="font-size: 0.7rem;">{{ st.jlpt_level }}</span>
+                                            {% endif %}
+                                        </div>
+                                        <div class="small text-muted text-truncate">
+                                            {% if st.latest_record %}
+                                                最終: {{ st.latest_record.lesson_date_short }}
+                                            {% else %}
+                                                学習記録なし
+                                            {% endif %}
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                                    {% if st.completed_textbooks %}
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle">
+                                            完了 {{ st.completed_textbooks | length }}冊
+                                        </span>
+                                    {% else %}
+                                        <span class="badge bg-light text-muted border">完了 0冊</span>
+                                    {% endif %}
+                                    <i class="bi bi-chevron-down text-muted d-lg-none mobile-acc-chevron" data-chevron-for="{{ st.id }}" style="font-size: 0.85rem;"></i>
+                                </div>
+                            </div>
+                            <!-- モバイル用アコーディオン詳細 -->
+                            <div class="mobile-student-accordion d-lg-none" id="mobileDetail_{{ st.id }}"></div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endfor %}
+            {% else %}
+                <div class="detail-card text-center text-muted py-5">
+                    <i class="bi bi-people fs-1 d-block mb-2"></i>
+                    登録されている受講生がいません。
+                </div>
+            {% endif %}
+        </div>
+
+        <!-- 右ペイン（PC表示用）: 選択した生徒の「最後の学習記録」＆「完了したテキスト一覧」 -->
+        <div class="col-lg-7 d-none d-lg-block">
+            <div class="detail-panel" id="studentDetailPanel">
+                <div id="detailContent">
+                    <div class="detail-card text-center text-muted py-5">
+                        <i class="bi bi-hand-index-thumb fs-1 d-block mb-2 text-primary"></i>
+                        左のリストから生徒を選択すると、最新の学習記録と完了したテキストが表示されます。
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+const STUDENT_DETAILS = {{ student_details | tojson }};
+const INITIAL_STUDENT_ID = {{ selected_student_id | tojson }};
+
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function toggleGroup(headerEl) {
+    const body = headerEl.nextElementSibling;
+    const icon = headerEl.querySelector('.toggle-icon');
+    if (body.style.display === 'none') {
+        body.style.display = '';
+        if (icon) icon.className = 'bi bi-chevron-down text-muted toggle-icon';
+    } else {
+        body.style.display = 'none';
+        if (icon) icon.className = 'bi bi-chevron-right text-muted toggle-icon';
+    }
+}
+
+function filterGroups() {
+    const q = (document.getElementById('filterInput').value || '').trim().toLowerCase();
+    document.querySelectorAll('.staff-group-card').forEach(card => {
+        const staffName = card.getAttribute('data-staff-name') || '';
+        const staffMatch = q && staffName.includes(q);
+        const entries = card.querySelectorAll('.student-entry');
+        let visibleCount = 0;
+
+        entries.forEach(entry => {
+            const stuName = entry.getAttribute('data-student-name') || '';
+            const show = !q || staffMatch || stuName.includes(q);
+            entry.style.display = show ? '' : 'none';
+            if (show) visibleCount++;
+        });
+
+        card.style.display = visibleCount > 0 ? '' : 'none';
+        const body = card.querySelector('.staff-group-body');
+        const icon = card.querySelector('.toggle-icon');
+        if (q && visibleCount > 0) {
+            if (body) body.style.display = '';
+            if (icon) icon.className = 'bi bi-chevron-down text-muted toggle-icon';
+        } else if (!q) {
+            if (body) body.style.display = 'none';
+            if (icon) icon.className = 'bi bi-chevron-right text-muted toggle-icon';
+        }
+    });
+}
+
+function buildStudentDetailHtml(st, compact) {
+    if (!st) {
+        return `
+            <div class="detail-card text-center text-muted py-5">
+                <i class="bi bi-journal-x fs-1 d-block mb-2"></i>
+                生徒データが見つかりません。
+            </div>
+        `;
+    }
+
+    const avatarHtml = st.face_photo_path
+        ? `<img src="${escapeHtml(st.face_photo_path)}" class="detail-avatar" alt="${escapeHtml(st.name)}">`
+        : `<div class="detail-avatar-placeholder"><i class="bi bi-person-fill"></i></div>`;
+
+    // 最後の学習記録セクション
+    let latestHtml = '';
+    if (st.latest_record) {
+        const lr = st.latest_record;
+        const staffMiniPhoto = st.staff_photo_path
+            ? `<img src="${escapeHtml(st.staff_photo_path)}" class="staff-mini-thumb me-1" alt="${escapeHtml(lr.staff_name)}">`
+            : `<i class="bi bi-person-check me-1"></i>`;
+        latestHtml = `
+            <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
+                <span class="badge badge-purple px-2 py-1">${escapeHtml(lr.lesson_date)}</span>
+                <span class="badge bg-light text-dark border px-2 py-1 text-wrap text-start">${escapeHtml(lr.textbook_progress)}</span>
+            </div>
+            <div class="record-content-box mb-2">${escapeHtml(lr.content || '（学習内容の記載なし）')}</div>
+            <div class="text-end small text-muted d-flex align-items-center justify-content-end">
+                ${staffMiniPhoto}<span>担当スタッフ: <strong>${escapeHtml(lr.staff_name)}</strong></span>
+            </div>
+        `;
+    } else {
+        latestHtml = `
+            <div class="text-center text-muted py-3">
+                <i class="bi bi-journal-x fs-2 d-block mb-1"></i>
+                まだ学習記録が登録されていません。
+            </div>
+        `;
+    }
+
+    // 完了したテキスト一覧セクション
+    let completedHtml = '';
+    if (st.completed_textbooks && st.completed_textbooks.length > 0) {
+        completedHtml = st.completed_textbooks.map(tb => `
+            <div class="textbook-completed-item">
+                <div class="d-flex align-items-center gap-2" style="min-width: 0;">
+                    <i class="bi bi-check-circle-fill text-success flex-shrink-0"></i>
+                    <span class="fw-semibold" style="word-break: break-word;">${escapeHtml(tb.name)}</span>
+                </div>
+                <div class="small text-muted text-nowrap">
+                    ${tb.count}回（${escapeHtml(tb.first_date)}〜${escapeHtml(tb.last_date)}）
+                </div>
+            </div>
+        `).join('');
+    } else {
+        completedHtml = `
+            <div class="small text-muted py-1">
+                完了したテキストはまだありません（次のテキストへ進むと自動で完了リストに追加されます）。
+            </div>
+        `;
+    }
+
+    // 現在学習中のテキスト
+    let currentTbHtml = '';
+    if (st.current_textbook) {
+        const ctb = st.current_textbook;
+        currentTbHtml = `
+            <div class="mt-3">
+                <div class="small fw-bold text-muted mb-1">現在学習中のテキスト</div>
+                <div class="textbook-current-item">
+                    <div class="d-flex align-items-center gap-2" style="min-width: 0;">
+                        <i class="bi bi-book-half text-primary flex-shrink-0"></i>
+                        <span class="fw-semibold" style="word-break: break-word;">${escapeHtml(ctb.name)}</span>
+                    </div>
+                    <div class="small text-muted text-nowrap">
+                        ${ctb.count}回（最終: ${escapeHtml(ctb.last_date)}）
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    const headerCardHtml = compact ? `
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <div class="d-flex flex-wrap gap-1 small">
+                ${st.country ? `<span class="badge bg-white text-dark border">${escapeHtml(st.country)}</span>` : ''}
+                ${st.jlpt_level ? `<span class="badge bg-info-subtle text-dark border">JLPT: ${escapeHtml(st.jlpt_level)}</span>` : ''}
+                <span class="badge bg-white text-dark border">累計: ${st.total_records}件</span>
+            </div>
+            <div class="d-flex gap-1">
+                <a href="${escapeHtml(st.all_records_url)}" class="btn btn-sm btn-outline-primary py-1 px-2">
+                    <i class="bi bi-list-ul me-1"></i>全履歴
+                </a>
+            </div>
+        </div>
+    ` : `
+        <!-- 生徒プロフィールサマリー -->
+        <div class="detail-card">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+                <div class="d-flex align-items-center gap-3">
+                    ${avatarHtml}
+                    <div>
+                        <h2 class="h5 fw-bold mb-1">${escapeHtml(st.name)}</h2>
+                        <div class="d-flex flex-wrap gap-1 small">
+                            ${st.country ? `<span class="badge bg-light text-dark border">${escapeHtml(st.country)}</span>` : ''}
+                            ${st.jlpt_level ? `<span class="badge bg-info-subtle text-dark border">JLPT: ${escapeHtml(st.jlpt_level)}</span>` : ''}
+                            <span class="badge bg-light text-dark border">累計記録: ${st.total_records}件</span>
+                            <span class="badge bg-primary-subtle text-primary border">担当: ${escapeHtml(st.staff_name)}</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="d-flex gap-2 flex-wrap">
+                    <a href="${escapeHtml(st.all_records_url)}" class="btn btn-sm btn-outline-primary">
+                        <i class="bi bi-list-ul me-1"></i>全履歴を見る
+                    </a>
+                </div>
+            </div>
+        </div>
+    `;
+
+    return `
+        ${headerCardHtml}
+
+        <!-- 最後の学習記録 -->
+        <div class="detail-card">
+            <h3 class="h6 fw-bold mb-2">
+                <i class="bi bi-clock-history text-primary me-1"></i>最後の学習記録
+            </h3>
+            ${latestHtml}
+        </div>
+
+        <!-- 完了したテキストリスト -->
+        <div class="detail-card">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h3 class="h6 fw-bold mb-0">
+                    <i class="bi bi-check2-square text-success me-1"></i>完了したテキストリスト
+                </h3>
+                <span class="badge bg-success">${st.completed_textbooks ? st.completed_textbooks.length : 0}冊</span>
+            </div>
+            ${completedHtml}
+            ${currentTbHtml}
+        </div>
+    `;
+}
+
+let openMobileStudentId = null;
+
+function closeAllMobileAccordions() {
+    document.querySelectorAll('.mobile-student-accordion.open').forEach(el => {
+        el.classList.remove('open');
+    });
+    document.querySelectorAll('.mobile-acc-chevron').forEach(ic => {
+        ic.className = 'bi bi-chevron-down text-muted d-lg-none mobile-acc-chevron';
+    });
+    openMobileStudentId = null;
+}
+
+function selectStudent(studentId, userTriggered) {
+    const sid = Number(studentId);
+    const st = STUDENT_DETAILS[String(sid)];
+    const isMobile = window.innerWidth < 992;
+
+    // デスクトップ用右ペインは常に最新選択を反映
+    const desktopContainer = document.getElementById('detailContent');
+    if (desktopContainer) {
+        desktopContainer.innerHTML = buildStudentDetailHtml(st, false);
+    }
+
+    if (isMobile) {
+        const accEl = document.getElementById(`mobileDetail_${sid}`);
+        const chevron = document.querySelector(`[data-chevron-for="${sid}"]`);
+
+        // 同じ生徒を再タップしたら閉じる
+        if (userTriggered && openMobileStudentId === sid && accEl && accEl.classList.contains('open')) {
+            closeAllMobileAccordions();
+            document.querySelectorAll('.student-item').forEach(el => el.classList.remove('active'));
+            return;
+        }
+
+        closeAllMobileAccordions();
+        document.querySelectorAll('.student-item').forEach(el => {
+            el.classList.toggle('active', Number(el.getAttribute('data-student-id')) === sid);
+        });
+
+        if (accEl && userTriggered) {
+            accEl.innerHTML = buildStudentDetailHtml(st, true);
+            accEl.classList.add('open');
+            if (chevron) {
+                chevron.className = 'bi bi-chevron-up text-primary d-lg-none mobile-acc-chevron';
+            }
+            openMobileStudentId = sid;
+        }
+    } else {
+        document.querySelectorAll('.student-item').forEach(el => {
+            el.classList.toggle('active', Number(el.getAttribute('data-student-id')) === sid);
+        });
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    if (INITIAL_STUDENT_ID !== null && INITIAL_STUDENT_ID !== undefined) {
+        selectStudent(INITIAL_STUDENT_ID, false);
+    }
+});
+</script>
+</body>
+</html>

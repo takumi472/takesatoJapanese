@@ -180,3 +180,186 @@ def edit_record(record_id):
         record=record,
         textbook_choices=get_textbook_choices(),
     )
+
+
+def _normalize_textbook_name(raw_val: str | None) -> str | None:
+    """学習記録の textbook_progress から有効なテキスト名を返す（空や「利用せず」は None）。"""
+    if not raw_val:
+        return None
+    cleaned = str(raw_val).strip()
+    if not cleaned:
+        return None
+    if cleaned in ("テキスト 利用せず", "テキスト利用せず", "なし", "無し", "-", "─"):
+        return None
+    return cleaned
+
+
+@record_bp.route("/overview")
+@login_required
+def learning_overview():
+    """
+    スタッフごとに生徒をグループ分けした学習記録リスト。
+    生徒を選択すると「最後の学習記録」と「完了したテキスト一覧」を表示する。
+    """
+    from collections import defaultdict
+    from sqlalchemy.orm import joinedload
+    from app.models import User
+    from app.staff.attendance_service import get_staff_display_name
+
+    students = (
+        Student.query.order_by(
+            Student.display_order.asc().nulls_last(), Student.name_kana.asc()
+        ).all()
+    )
+    records = (
+        LearningRecord.query.options(
+            joinedload(LearningRecord.writer_staff).joinedload(User.staff_profile)
+        )
+        .order_by(LearningRecord.lesson_date.desc(), LearningRecord.id.desc())
+        .all()
+    )
+
+    records_by_student: dict[int, list[LearningRecord]] = defaultdict(list)
+    for rec in records:
+        records_by_student[rec.student_id].append(rec)
+
+    staff_groups_map: dict[int | None, dict] = {}
+    student_details: dict[str, dict] = {}
+
+    for s in students:
+        s_records = records_by_student.get(s.id, [])
+        latest = s_records[0] if s_records else None
+
+        if latest and latest.writer_staff:
+            staff_id = latest.writer_staff.id
+            staff_name = get_staff_display_name(latest.writer_staff, surname_only=False)
+            staff_photo_path = (
+                latest.writer_staff.staff_profile.face_photo_path
+                if latest.writer_staff.staff_profile
+                and latest.writer_staff.staff_profile.face_photo_path
+                else ""
+            )
+        else:
+            staff_id = None
+            staff_name = "学習記録なし（未担当）"
+            staff_photo_path = ""
+
+        # テキスト履歴を時系列（古い順）で集計
+        # 最新記録で使用中のテキストを「現在学習中」、それ以前に使用していた別テキストを「完了したテキスト」とする
+        textbook_stats: dict[str, dict] = {}
+        for r in reversed(s_records):
+            tb = _normalize_textbook_name(r.textbook_progress)
+            if not tb:
+                continue
+            d_str = r.lesson_date.strftime("%Y/%m/%d") if r.lesson_date else ""
+            if tb not in textbook_stats:
+                textbook_stats[tb] = {
+                    "name": tb,
+                    "count": 1,
+                    "first_date": d_str,
+                    "last_date": d_str,
+                }
+            else:
+                textbook_stats[tb]["count"] += 1
+                if d_str:
+                    textbook_stats[tb]["last_date"] = d_str
+
+        latest_tb = _normalize_textbook_name(latest.textbook_progress) if latest else None
+        current_textbook = textbook_stats.get(latest_tb) if latest_tb else None
+        completed_textbooks = [
+            info for name, info in textbook_stats.items() if name != latest_tb
+        ]
+
+        latest_record_dict = None
+        if latest:
+            latest_writer = (
+                get_staff_display_name(latest.writer_staff, surname_only=False)
+                if latest.writer_staff
+                else "不明"
+            )
+            latest_record_dict = {
+                "id": latest.id,
+                "lesson_date": (
+                    latest.lesson_date.strftime("%Y年%m月%d日")
+                    if latest.lesson_date
+                    else ""
+                ),
+                "lesson_date_short": (
+                    latest.lesson_date.strftime("%Y/%m/%d")
+                    if latest.lesson_date
+                    else ""
+                ),
+                "lesson_date_sort": (
+                    latest.lesson_date.toordinal() if latest.lesson_date else 0
+                ),
+                "textbook_progress": latest.textbook_progress or "テキスト 利用せず",
+                "content": latest.today_learning_content or "",
+                "staff_name": latest_writer,
+                "can_edit": (
+                    current_user.role == "admin" or current_user.id == latest.staff_id
+                ),
+                "edit_url": url_for("record.edit_record", record_id=latest.id),
+            }
+
+        detail_obj = {
+            "id": s.id,
+            "name": s.name_kana,
+            "country": s.country_of_origin or "",
+            "jlpt_level": s.jlpt_level or "",
+            "face_photo_path": s.face_photo_path or "",
+            "staff_id": staff_id,
+            "staff_name": staff_name,
+            "staff_photo_path": staff_photo_path,
+            "total_records": len(s_records),
+            "latest_record": latest_record_dict,
+            "current_textbook": current_textbook,
+            "completed_textbooks": completed_textbooks,
+            "all_records_url": url_for("record.record_list", student_id=s.id),
+            "create_record_url": url_for("record.create_record", student_id=s.id),
+        }
+        student_details[str(s.id)] = detail_obj
+
+        if staff_id not in staff_groups_map:
+            staff_groups_map[staff_id] = {
+                "staff_id": staff_id,
+                "staff_name": staff_name,
+                "staff_photo_path": staff_photo_path,
+                "is_current_user": (staff_id == current_user.id),
+                "students": [],
+            }
+        staff_groups_map[staff_id]["students"].append(detail_obj)
+
+    # グループ内の生徒は最新レッスン日降順 → 名前順
+    for grp in staff_groups_map.values():
+        grp["students"].sort(
+            key=lambda x: (
+                -(x["latest_record"]["lesson_date_sort"] if x["latest_record"] else 0),
+                x["name"],
+            )
+        )
+
+    # スタッフグループ順: ログイン中のスタッフを最上位 → 担当スタッフ（五十音/名前順） → 未担当を最後
+    staff_groups = sorted(
+        staff_groups_map.values(),
+        key=lambda g: (
+            0 if g["is_current_user"] else (2 if g["staff_id"] is None else 1),
+            g["staff_name"],
+        ),
+    )
+
+    selected_student_id = request.args.get("student_id", type=int)
+    if selected_student_id is None or str(selected_student_id) not in student_details:
+        selected_student_id = None
+        for grp in staff_groups:
+            if grp["students"]:
+                selected_student_id = grp["students"][0]["id"]
+                break
+
+    return render_template(
+        "record/overview.html",
+        staff_groups=staff_groups,
+        student_details=student_details,
+        selected_student_id=selected_student_id,
+        total_students=len(students),
+        total_staff_groups=sum(1 for g in staff_groups if g["staff_id"] is not None),
+    )

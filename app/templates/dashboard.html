@@ -608,6 +608,16 @@ body {
             </a>
         </div>
         <div class="col">
+            <a href="{{ url_for('record.learning_overview') }}" class="menu-card p-3 p-sm-4 shadow-sm h-100">
+                <div class="d-flex justify-content-between align-items-start">
+                    <div class="icon-circle"><i class="bi bi-journal-check"></i></div>
+                    <span class="count-badge">記録: {{ learning_record_count }} 件</span>
+                </div>
+                <h3 class="h5 mb-2" style="font-weight: 600;">学習記録リスト</h3>
+                <p class="text-muted small mb-0">スタッフごとに担当生徒をグループ表示し、最新の学習記録と完了テキストを確認します。</p>
+            </a>
+        </div>
+        <div class="col">
             <a href="{{ url_for('staff.staff_list') }}" class="menu-card p-3 p-sm-4 shadow-sm h-100">
                 <div class="d-flex justify-content-between align-items-start">
                     <div class="icon-circle"><i class="bi bi-people-fill"></i></div>

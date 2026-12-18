@@ -341,6 +341,7 @@ def dashboard():
         "staff_count": Staff.query.count(),
         "meeting_count": Meeting.query.count(),
         "textbook_order_count": TextbookOrder.query.count(),
+        "learning_record_count": LearningRecord.query.count(),
     }
 
     latest_meetings = Meeting.query.order_by(Meeting.date.desc()).limit(3).all()
