@@ -170,6 +170,7 @@ def login():
                 not next_page
                 or not next_page.startswith("/")
                 or next_page.startswith("//")
+                or "\\" in next_page
                 or urlparse(next_page).netloc != ""
             ):
                 next_page = url_for("auth.dashboard")
@@ -325,7 +326,7 @@ def line_callback():
     else:
         current_app.annotate_logging = True  # Optional indicator
         current_app.logger.warning(
-            f"LINE Login Warning: No DB record found mapping to line_user_id '{line_id}' (LINE Name: {line_name})."
+            "LINE Login Warning: No active DB user matched the verified LINE account."
         )
         flash(
             "このLINEアカウントはシステムに登録されていません。管理者にお問い合わせください。",

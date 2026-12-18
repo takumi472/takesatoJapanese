@@ -6,6 +6,7 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 from flask_login import current_user, login_required
 from app.models import db, User, Staff
 from app.crypto import decrypt_value
+from app.limiter import limiter
 from werkzeug.security import generate_password_hash
 import cloudinary
 import cloudinary.uploader
@@ -56,6 +57,12 @@ def _upload_face_photo(file):
     if file and file.filename != "":
         if allowed_file(file.filename):
             try:
+                from app.storage import is_gcs_enabled, upload_file_to_gcs
+
+                if is_gcs_enabled():
+                    return upload_file_to_gcs(
+                        file, folder=CLOUDINARY_STAFF_FOLDER, is_image=True
+                    )
                 upload_result = cloudinary.uploader.upload(
                     file,
                     folder=CLOUDINARY_STAFF_FOLDER,
@@ -1107,6 +1114,7 @@ def liff_attendance_poll_entry():
 
 
 @staff_bp.route("/polls/<token>", methods=["GET", "POST"])
+@limiter.limit("20 per minute", methods=["POST"])
 def vote_attendance_poll(token):
     """スタッフ・管理者向け: LINEから開く出欠投票回答＆リアルタイム集計ページ"""
     from app.models import AttendancePoll
@@ -1176,6 +1184,7 @@ def vote_attendance_poll(token):
 
 
 @staff_bp.route("/polls/<token>/resolve-liff", methods=["POST"])
+@limiter.limit("30 per minute", methods=["POST"])
 def resolve_liff_staff(token):
     """LIFF SDKで取得した LINE userId / displayName からスタッフを自動特定するAPI"""
     from flask import jsonify

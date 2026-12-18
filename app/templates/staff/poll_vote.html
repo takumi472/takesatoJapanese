@@ -171,6 +171,7 @@
             </div>
         {% else %}
             <form method="POST" action="{{ url_for('staff.vote_attendance_poll', token=poll.token) }}" id="pollVoteForm">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="line_user_id" id="lineUserIdInput" value="">
 
                 <!-- 1. スタッフ選択 -->
@@ -377,7 +378,10 @@ async function initLiffAutoMatch() {
 
         const resp = await fetch(RESOLVE_LIFF_URL, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': {{ csrf_token() | tojson }}
+            },
             body: JSON.stringify({
                 line_user_id: profile.userId,
                 display_name: profile.displayName || ''
