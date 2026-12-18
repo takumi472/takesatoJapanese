@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ year }}年{{ month }}月 LINE投票 一括取込 - 武里日本語教室</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/icon-192.png') }}?v=1">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
+    <style>
+        body { background-color: #f0ebf8; font-family: 'Helvetica Neue', Arial, sans-serif; }
+        .main-container { max-width: 960px; margin: 24px auto 60px auto; padding: 0 15px; }
+        .page-header {
+            background: #fff;
+            border-top: 8px solid #673ab7;
+            border-radius: 8px;
+            padding: 20px 24px;
+            margin-bottom: 18px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .section-card {
+            background: #fff;
+            border-radius: 8px;
+            padding: 20px 24px;
+            margin-bottom: 18px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .step-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            background: #673ab7;
+            color: #fff;
+            font-size: 0.78rem;
+            font-weight: 700;
+            margin-right: 6px;
+        }
+        @media (max-width: 767.98px) {
+            .main-container { margin: 10px auto 32px auto; padding: 0 10px; }
+            .page-header, .section-card { padding: 14px 12px; }
+            input, select, textarea { font-size: 16px !important; }
+        }
+    </style>
+</head>
+<body>
+<div class="main-container">
+    <!-- ヘッダー -->
+    <div class="page-header d-flex justify-content-between align-items-center flex-wrap gap-3">
+        <div>
+            <div class="d-flex align-items-center gap-2">
+                <a href="{{ url_for('staff.staff_attendance', month=current_month) }}" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-arrow-left"></i>
+                </a>
+                <h1 class="h4 mb-0 fw-bold">{{ year }}年{{ month }}月 LINE投票 一括取込</h1>
+            </div>
+            <div class="mt-1 small text-muted">
+                LINEグループの標準「投票」結果を貼り付けるだけで、1ヶ月分の出欠表＆テーブル配置へ自動反映します（完全0円）
+            </div>
+        </div>
+
+        <form method="GET" action="{{ url_for('staff.import_line_poll') }}" class="d-flex align-items-center gap-1 mb-0">
+            <input type="month" name="month" class="form-control form-control-sm" value="{{ current_month }}">
+            <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap">月を変更</button>
+        </form>
+    </div>
+
+    <!-- ステップ1: LINE投票の選択肢作成サポート -->
+    <div class="section-card">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <div>
+                <h2 class="h6 fw-bold mb-1">
+                    <span class="step-badge">1</span>LINEグループで「投票」を作る（選択肢一覧）
+                </h2>
+                <div class="small text-muted">
+                    LINEの「投票（複数回答可）」に以下の{{ month_sundays | length }}日程を選択肢として入れてください：
+                    <span class="fw-semibold text-dark">
+                        {% for d in month_sundays %}{{ d.month }}/{{ d.day }}(日){% if not loop.last %}・{% endif %}{% endfor %}
+                    </span>
+                </div>
+            </div>
+            <button type="button" id="copyOptionsBtn" class="btn btn-sm btn-outline-success text-nowrap" onclick="copyPollOptions()">
+                <i class="bi bi-clipboard me-1"></i> 選択肢をコピー
+            </button>
+        </div>
+        <textarea id="pollOptionsBuffer" class="d-none">{{ poll_template_text }}</textarea>
+    </div>
+
+    <!-- ステップ2: 投票結果の貼り付け -->
+    <div class="section-card">
+        <h2 class="h6 fw-bold mb-2">
+            <span class="step-badge">2</span>LINE投票の結果を貼り付けて解析する
+        </h2>
+        <p class="small text-muted mb-3">
+            日付（例：<code>{{ month }}/{{ month_sundays[0].day }}</code> や <code>{{ month }}月{{ month_sundays[0].day }}日（日）</code>）の下に、出席に投票したスタッフ名を貼り付けてください（改行区切り・カンマ区切り両対応）。
+        </p>
+
+        <form method="POST" action="{{ url_for('staff.import_line_poll') }}">
+            <input type="hidden" name="month" value="{{ current_month }}">
+            <div class="mb-3">
+                <textarea name="raw_text" class="form-control font-monospace" rows="9"
+                          placeholder="{{ month }}/{{ month_sundays[0].day }}&#10;長谷川幸雄&#10;鈴木花子&#10;佐藤陽子&#10;&#10;{{ month }}/{{ month_sundays[1].day if month_sundays|length > 1 else month_sundays[0].day }}&#10;小林千賀子&#10;小野田常雄" required>{{ raw_text }}</textarea>
+            </div>
+
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" name="mark_non_voters_absent" value="1" id="nonVoterAbsent" {% if mark_non_voters_absent %}checked{% endif %}>
+                <label class="form-check-label small" for="nonVoterAbsent">
+                    投票が含まれる日曜日について、<strong>未投票のスタッフを自動で「欠席」にする</strong>（おすすめ）
+                </label>
+            </div>
+
+            <div class="d-flex justify-content-end gap-2">
+                <button type="submit" name="action" value="preview" class="btn btn-primary px-4">
+                    <i class="bi bi-search me-1"></i> 内容を解析・プレビュー
+                </button>
+            </div>
+
+            {% if preview_data %}
+            <hr class="my-4">
+            <h2 class="h6 fw-bold mb-3">
+                <span class="step-badge">3</span>解析結果の確認（問題なければ反映してください）
+            </h2>
+
+            {% if preview_data.unmatched_voters %}
+            <div class="alert alert-warning">
+                <div class="fw-bold small mb-2">
+                    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                    スタッフ名と自動一致しなかった名前が {{ preview_data.unmatched_voters | length }} 件あります（ここで紐付けできます）：
+                </div>
+                {% for um in preview_data.unmatched_voters %}
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 py-1 border-top">
+                    <div class="small">
+                        <strong>「{{ um.raw_name }}」</strong>
+                        <span class="text-muted">（投票日: {{ um.dates | join(', ') }}）</span>
+                    </div>
+                    <select name="unmatched_map_{{ loop.index0 }}" class="form-select form-select-sm" style="max-width: 240px;">
+                        <option value="">スキップ（登録しない）</option>
+                        {% for st in preview_data.staff_options %}
+                        <option value="{{ st.id }}">{{ st.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            <div class="row g-3 mb-4">
+                {% for day_info in preview_data.parsed_by_date %}
+                <div class="col-12 col-md-6">
+                    <div class="border rounded p-3 h-100 bg-light">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="fw-bold">{{ day_info.label }}</span>
+                            <span class="badge bg-success">出席 {{ day_info.matched | length }}名</span>
+                        </div>
+                        {% if day_info.matched %}
+                            <div class="d-flex flex-wrap gap-1">
+                                {% for m in day_info.matched %}
+                                <span class="badge bg-white text-dark border" title="元テキスト: {{ m.raw_name }}">
+                                    <i class="bi bi-check-circle-fill text-success me-1"></i>{{ m.staff_name }}
+                                </span>
+                                {% endfor %}
+                            </div>
+                        {% else %}
+                            <div class="small text-muted">この日の投票データなし（出欠表は変更されません）</div>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+
+            <div class="d-flex justify-content-end gap-2">
+                <a href="{{ url_for('staff.staff_attendance', month=current_month) }}" class="btn btn-outline-secondary">キャンセル</a>
+                <button type="submit" name="action" value="apply" class="btn btn-success px-4 fw-semibold">
+                    <i class="bi bi-check-lg me-1"></i> この内容で出欠表へ一括反映する
+                </button>
+            </div>
+            {% endif %}
+        </form>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+function copyPollOptions() {
+    const text = document.getElementById('pollOptionsBuffer').value;
+    navigator.clipboard.writeText(text).then(() => {
+        const btn = document.getElementById('copyOptionsBtn');
+        btn.classList.remove('btn-outline-success');
+        btn.classList.add('btn-success');
+        btn.innerHTML = '<i class="bi bi-check-lg me-1"></i> コピーしました！';
+        setTimeout(() => {
+            btn.classList.remove('btn-success');
+            btn.classList.add('btn-outline-success');
+            btn.innerHTML = '<i class="bi bi-clipboard me-1"></i> 選択肢をコピー';
+        }, 2000);
+    });
+}
+</script>
+</body>
+</html>

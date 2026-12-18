@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LINE出欠投票の作成・管理 - 武里日本語教室</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/icon-192.png') }}?v=1">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
+    <style>
+        body {
+            background-color: #f0ebf8;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+        }
+        .main-container {
+            max-width: 1000px;
+            margin: 24px auto 60px auto;
+            padding: 0 15px;
+        }
+        .page-header {
+            background: #fff;
+            border-top: 8px solid #673ab7;
+            border-radius: 8px;
+            padding: 20px 24px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .section-card {
+            background: #fff;
+            border-radius: 8px;
+            padding: 20px 24px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .date-chip-label {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 8px 14px;
+            border-radius: 8px;
+            border: 1px solid #d1c4e9;
+            background: #faf7ff;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 0.92rem;
+            transition: all 0.15s ease;
+        }
+        .date-chip-input:checked + .date-chip-label {
+            background: #673ab7;
+            border-color: #673ab7;
+            color: #fff;
+            box-shadow: 0 2px 6px rgba(103, 58, 183, 0.25);
+        }
+        .poll-item-card {
+            border: 1px solid #e9ecef;
+            border-left: 4px solid #673ab7;
+            border-radius: 8px;
+            padding: 16px 18px;
+            margin-bottom: 14px;
+            background: #fff;
+        }
+        .poll-item-card.is-closed {
+            border-left-color: #6c757d;
+            background: #fafafa;
+        }
+        .btn-line {
+            background-color: #06C755;
+            border-color: #06C755;
+            color: #fff;
+            font-weight: 600;
+        }
+        .btn-line:hover {
+            background-color: #05b34c;
+            border-color: #05b34c;
+            color: #fff;
+        }
+        @media (max-width: 767.98px) {
+            .main-container { margin: 10px auto 36px auto; padding: 0 10px; }
+            .page-header, .section-card { padding: 14px 12px; }
+            input, select, textarea { font-size: 16px !important; }
+        }
+    </style>
+</head>
+<body>
+<div class="main-container">
+    <!-- ヘッダー -->
+    <div class="page-header d-flex justify-content-between align-items-center flex-wrap gap-3">
+        <div>
+            <div class="d-flex align-items-center gap-2">
+                <a href="{{ url_for('staff.staff_attendance', month=current_month) }}" class="btn btn-outline-secondary btn-sm" title="スタッフ出欠一覧へ">
+                    <i class="bi bi-arrow-left"></i>
+                </a>
+                <h1 class="h4 mb-0 fw-bold">LINE出欠投票の作成・管理</h1>
+            </div>
+            <div class="mt-1 small text-muted">
+                システムから投票を作成してLINEグループへ送信し、出席・欠席を自動集計します
+                {% if liff_configured %}
+                <span class="badge bg-success ms-1">LIFF連携有効</span>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="d-flex align-items-center gap-1 flex-wrap">
+            <a href="{{ url_for('staff.attendance_polls', month=prev_month) }}" class="btn btn-sm btn-outline-secondary">
+                <i class="bi bi-chevron-left"></i> 前月
+            </a>
+            <form method="GET" action="{{ url_for('staff.attendance_polls') }}" class="d-flex align-items-center gap-1 mb-0">
+                <input type="month" name="month" class="form-control form-control-sm" value="{{ current_month }}">
+                <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap">変更</button>
+            </form>
+            <a href="{{ url_for('staff.attendance_polls', month=next_month) }}" class="btn btn-sm btn-outline-secondary">
+                翌月 <i class="bi bi-chevron-right"></i>
+            </a>
+        </div>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }} alert-dismissible fade show shadow-sm" role="alert">
+                    {{ message }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <!-- 新規投票作成 -->
+    <div class="section-card">
+        <h2 class="h5 fw-bold mb-3">
+            <i class="bi bi-plus-circle-fill text-primary me-1"></i>
+            {{ year }}年{{ month }}月の出欠投票を作成
+        </h2>
+
+        <form method="POST" action="{{ url_for('staff.attendance_polls') }}">
+            <input type="hidden" name="month" value="{{ current_month }}">
+
+            <div class="mb-3">
+                <label class="form-label fw-semibold small">投票タイトル</label>
+                <input type="text" name="title" class="form-control" value="{{ default_title }}" required>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label fw-semibold small d-block">
+                    対象日程（{{ year }}年{{ month }}月の日曜日）
+                </label>
+                <div class="d-flex flex-wrap gap-2 mb-2">
+                    {% for d in month_sundays %}
+                    {% set iso = d.strftime('%Y-%m-%d') %}
+                    <div>
+                        <input type="checkbox" class="d-none date-chip-input" id="date_{{ iso }}" name="dates" value="{{ iso }}" checked>
+                        <label class="date-chip-label" for="date_{{ iso }}">
+                            <i class="bi bi-calendar-check"></i>
+                            {{ d.month }}月{{ d.day }}日（日）
+                        </label>
+                    </div>
+                    {% endfor %}
+                </div>
+                <div class="small text-muted mb-2">
+                    休講日など不要な日曜日はクリックして外せます。日曜日以外の日程を追加することもできます。
+                </div>
+
+                <!-- 任意の日程追加 -->
+                <div id="extraDatesContainer" class="d-flex flex-column gap-2 mb-2"></div>
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="addExtraDateRow()">
+                    <i class="bi bi-plus-lg me-1"></i> 任意の日程を追加
+                </button>
+            </div>
+
+            <div class="row g-3 mb-3">
+                <div class="col-12 col-md-5">
+                    <label class="form-label fw-semibold small">回答期限（任意）</label>
+                    <input type="date" name="deadline" class="form-control">
+                </div>
+                <div class="col-12 col-md-7">
+                    <label class="form-label fw-semibold small">案内メッセージ（任意）</label>
+                    <input type="text" name="description" class="form-control" placeholder="例：今月分のご予定をご回答ください。変更もいつでも可能です。">
+                </div>
+            </div>
+
+            <div class="p-3 rounded bg-light border mb-3">
+                <div class="form-check mb-0">
+                    <input class="form-check-input" type="checkbox" name="send_to_line" value="1" id="sendToLineCheck" {% if line_configured %}checked{% endif %} onchange="updateSubmitLabel()">
+                    <label class="form-check-label fw-semibold" for="sendToLineCheck">
+                        作成と同時にLINEグループへ投票カードを送信する
+                    </label>
+                </div>
+                {% if not line_configured %}
+                <div class="small text-warning mt-1">
+                    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                    現在 <code>LINE_CHANNEL_ACCESS_TOKEN</code> または <code>LINE_GROUP_ID</code> が未設定です（投票URLの作成・コピーは可能です）。
+                </div>
+                {% else %}
+                <div class="small text-muted mt-1">
+                    LINEグループへ「投票に回答・結果を見る」ボタン付きカードが送信され、スタッフの回答が自動で出欠表に反映されます。
+                </div>
+                {% endif %}
+            </div>
+
+            <div class="d-flex justify-content-end gap-2">
+                <button type="submit" id="createPollBtn" class="btn btn-line px-4">
+                    <i class="bi bi-send-fill me-1"></i>
+                    {% if line_configured %}投票を作成してLINEへ送信{% else %}投票を作成する{% endif %}
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <!-- 作成済み投票一覧 -->
+    <div class="section-card">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <h2 class="h5 fw-bold mb-0">
+                <i class="bi bi-list-check text-primary me-1"></i>
+                作成済みの出欠投票（{{ poll_items | length }}件）
+            </h2>
+            <a href="{{ url_for('staff.staff_attendance', month=current_month) }}" class="btn btn-sm btn-outline-primary">
+                <i class="bi bi-table me-1"></i> 出欠マトリクス表を見る
+            </a>
+        </div>
+
+        {% if poll_items %}
+            {% for item in poll_items %}
+            {% set p = item.poll %}
+            {% set pct = ((item.answered_count / item.total_staff * 100) | round | int) if item.total_staff > 0 else 0 %}
+            <div class="poll-item-card {% if p.is_closed %}is-closed{% endif %}">
+                <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+                    <div>
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            <span class="fw-bold fs-6">{{ p.title }}</span>
+                            {% if p.is_closed %}
+                                <span class="badge bg-secondary">締切済</span>
+                            {% else %}
+                                <span class="badge bg-success">受付中</span>
+                            {% endif %}
+                            {% if p.sent_to_line_at %}
+                                <span class="badge bg-success-subtle text-success border border-success-subtle">
+                                    <i class="bi bi-chat-dots-fill me-1"></i>LINE送信済
+                                </span>
+                            {% else %}
+                                <span class="badge bg-warning-subtle text-dark border">LINE未送信</span>
+                            {% endif %}
+                        </div>
+                        <div class="small text-muted mt-1">
+                            回答状況: <strong>{{ item.answered_count }} / {{ item.total_staff }}名</strong>（{{ pct }}%）
+                            {% if p.deadline %}
+                                ｜ 期限: {{ p.deadline.strftime('%Y/%m/%d') }}
+                            {% endif %}
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-1">
+                        <a href="{{ url_for('staff.vote_attendance_poll', token=p.token) }}" class="btn btn-sm btn-primary">
+                            <i class="bi bi-bar-chart-line-fill me-1"></i> 投票・集計を開く
+                        </a>
+                        <form method="POST" action="{{ url_for('staff.send_attendance_poll_to_line', poll_id=p.id) }}" class="d-inline"
+                              onsubmit="return confirm('この投票をLINEグループへ送信しますか？');">
+                            <button type="submit" class="btn btn-sm btn-line">
+                                <i class="bi bi-send-fill me-1"></i>
+                                {% if p.sent_to_line_at %}LINEへリマインド{% else %}LINEへ送信{% endif %}
+                            </button>
+                        </form>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="copyUrl(this, '{{ item.public_url }}')">
+                            <i class="bi bi-link-45deg me-1"></i> URLコピー
+                        </button>
+                        <form method="POST" action="{{ url_for('staff.toggle_attendance_poll_close', poll_id=p.id) }}" class="d-inline">
+                            <button type="submit" class="btn btn-sm btn-outline-secondary">
+                                {% if p.is_closed %}受付再開{% else %}締切にする{% endif %}
+                            </button>
+                        </form>
+                        <form method="POST" action="{{ url_for('staff.delete_attendance_poll', poll_id=p.id) }}" class="d-inline"
+                              onsubmit="return confirm('投票「{{ p.title }}」を削除しますか？（出欠表の回答データは消えません）');">
+                            <button type="submit" class="btn btn-sm btn-outline-danger" title="削除">
+                                <i class="bi bi-trash"></i>
+                            </button>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- 回答率バー -->
+                <div class="progress mb-2" style="height: 6px;">
+                    <div class="progress-bar bg-success" role="progressbar" style="width: {{ pct }}%;"></div>
+                </div>
+
+                <!-- 日程別サマリーチップ -->
+                <div class="d-flex flex-wrap gap-2 mt-2">
+                    {% for ds in item.dates %}
+                    <span class="badge bg-light text-dark border px-2 py-1 fw-normal">
+                        <strong>{{ ds.short_label }}</strong>
+                        <span class="text-success ms-1">出{{ ds.present_count }}</span> /
+                        <span class="text-danger">欠{{ ds.absent_count }}</span>
+                    </span>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endfor %}
+        {% else %}
+            <div class="text-center text-muted py-4">
+                <i class="bi bi-inbox fs-2 d-block mb-2"></i>
+                まだ作成された出欠投票はありません。上のフォームから作成してください。
+            </div>
+        {% endif %}
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+function addExtraDateRow() {
+    const container = document.getElementById('extraDatesContainer');
+    const row = document.createElement('div');
+    row.className = 'd-flex align-items-center gap-2';
+    row.innerHTML = `
+        <input type="date" name="extra_dates" class="form-control form-control-sm" style="max-width: 220px;" required>
+        <button type="button" class="btn btn-sm btn-outline-danger" onclick="this.parentElement.remove()">
+            <i class="bi bi-x-lg"></i>
+        </button>
+    `;
+    container.appendChild(row);
+}
+
+function updateSubmitLabel() {
+    const cb = document.getElementById('sendToLineCheck');
+    const btn = document.getElementById('createPollBtn');
+    if (cb.checked) {
+        btn.className = 'btn btn-line px-4';
+        btn.innerHTML = '<i class="bi bi-send-fill me-1"></i> 投票を作成してLINEへ送信';
+    } else {
+        btn.className = 'btn btn-primary px-4';
+        btn.innerHTML = '<i class="bi bi-check-lg me-1"></i> 投票を作成する';
+    }
+}
+
+function copyUrl(btn, url) {
+    navigator.clipboard.writeText(url).then(() => {
+        const orig = btn.innerHTML;
+        btn.classList.remove('btn-outline-secondary');
+        btn.classList.add('btn-success');
+        btn.innerHTML = '<i class="bi bi-check-lg me-1"></i> コピー済';
+        setTimeout(() => {
+            btn.classList.remove('btn-success');
+            btn.classList.add('btn-outline-secondary');
+            btn.innerHTML = orig;
+        }, 2000);
+    });
+}
+</script>
+</body>
+</html>
