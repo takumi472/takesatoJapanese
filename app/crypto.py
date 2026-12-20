@@ -5,8 +5,18 @@ from datetime import date, datetime
 from cryptography.fernet import Fernet, MultiFernet, InvalidToken
 from sqlalchemy.types import TypeDecorator, String, Text
 
-_multi_fernet_instance = None
-_cached_keys_tuple = None
+_encrypt_fernet_instance = None
+_cached_encrypt_keys_tuple = None
+_decrypt_fernet_instance = None
+_cached_decrypt_keys_tuple = None
+
+# 既存DBデータの復号・自動再暗号化（キーローテーション）専用フォールバック
+# 新規暗号化には一切使用しない（DISABLE_LEGACY_DECRYPT_FALLBACK=true で無効化可能）
+_LEGACY_DECRYPT_ONLY_KEYS = (
+    "your-flask-secret-key-here",
+    "dev-key-placeholder",
+    "default-takesato-encryption-secret-key-salt",
+)
 
 
 def _derive_fernet_key(raw_str: str) -> bytes:
@@ -15,16 +25,8 @@ def _derive_fernet_key(raw_str: str) -> bytes:
     return base64.urlsafe_b64encode(digest)
 
 
-def get_multi_fernet() -> MultiFernet:
-    """
-    環境変数から暗号化キーを構築し、MultiFernet インスタンスを返す。
-    ハードコードされた既知の固定キーは使用しない。
-    1. STAFF_ENCRYPTION_KEY（最優先・専用暗号化キー）
-    2. SECRET_KEY（Flaskシークレットキー）
-    3. LEGACY_ENCRYPTION_KEYS（任意・カンマ区切りの旧キー、キーローテーション移行用）
-    """
-    global _multi_fernet_instance, _cached_keys_tuple
-
+def _collect_env_keys() -> list[str]:
+    """環境変数から暗号化キー候補を優先順で収集する。"""
     candidates = []
 
     # 1. 専用の暗号化キー環境変数（最優先）
@@ -45,7 +47,6 @@ def get_multi_fernet() -> MultiFernet:
             if k:
                 candidates.append(k)
 
-    # 重複を排除し順序を維持
     seen = set()
     unique_candidates = []
     for c in candidates:
@@ -57,14 +58,52 @@ def get_multi_fernet() -> MultiFernet:
         raise RuntimeError(
             "暗号化キーが未設定です。環境変数 STAFF_ENCRYPTION_KEY または SECRET_KEY を設定してください。"
         )
+    return unique_candidates
+
+
+def get_multi_fernet() -> MultiFernet:
+    """
+    暗号化用の MultiFernet インスタンスを返す（環境変数キーのみ使用）。
+    """
+    global _encrypt_fernet_instance, _cached_encrypt_keys_tuple
+
+    unique_candidates = _collect_env_keys()
+    current_tuple = tuple(unique_candidates)
+    if _encrypt_fernet_instance is None or _cached_encrypt_keys_tuple != current_tuple:
+        fernets = [Fernet(_derive_fernet_key(k)) for k in unique_candidates]
+        _encrypt_fernet_instance = MultiFernet(fernets)
+        _cached_encrypt_keys_tuple = current_tuple
+
+    return _encrypt_fernet_instance
+
+
+def get_decryption_multi_fernet() -> MultiFernet:
+    """
+    復号用の MultiFernet インスタンスを返す。
+    環境変数キーを最優先で試し、既存DBレコードの移行互換として
+    DISABLE_LEGACY_DECRYPT_FALLBACK が未設定の場合のみ旧キーも復号候補に含める。
+    """
+    global _decrypt_fernet_instance, _cached_decrypt_keys_tuple
+
+    unique_candidates = _collect_env_keys()
+    disable_legacy = (
+        os.environ.get("DISABLE_LEGACY_DECRYPT_FALLBACK", "").strip().lower()
+        in ("1", "true", "yes")
+    )
+    if not disable_legacy:
+        seen = set(unique_candidates)
+        for k in _LEGACY_DECRYPT_ONLY_KEYS:
+            if k not in seen:
+                seen.add(k)
+                unique_candidates.append(k)
 
     current_tuple = tuple(unique_candidates)
-    if _multi_fernet_instance is None or _cached_keys_tuple != current_tuple:
+    if _decrypt_fernet_instance is None or _cached_decrypt_keys_tuple != current_tuple:
         fernets = [Fernet(_derive_fernet_key(k)) for k in unique_candidates]
-        _multi_fernet_instance = MultiFernet(fernets)
-        _cached_keys_tuple = current_tuple
+        _decrypt_fernet_instance = MultiFernet(fernets)
+        _cached_decrypt_keys_tuple = current_tuple
 
-    return _multi_fernet_instance
+    return _decrypt_fernet_instance
 
 
 def get_fernet():
@@ -72,9 +111,13 @@ def get_fernet():
     return get_multi_fernet()
 
 
+def _is_fernet_token(val: str) -> bool:
+    return val.startswith("gAAAAA") and len(val) >= 80
+
+
 def encrypt_value(value) -> str | None:
     """
-    MultiFernetの先頭キー（最優先キー）を使用して文字列を暗号化します。
+    環境変数の最優先キー（STAFF_ENCRYPTION_KEY / SECRET_KEY）を使用して文字列を暗号化します。
     """
     if value is None:
         return None
@@ -90,9 +133,8 @@ def encrypt_value(value) -> str | None:
 
 def decrypt_value(value) -> str | None:
     """
-    MultiFernetに登録された全キーを順に試して文字列を復号します。
-    ローカル環境で暗号化されたデータもCloud Runで確実に復号できます。
-    万が一平文や破損データの場合は安全に元の値を返します。
+    環境変数キーおよび既存データ互換の旧キーを順に試して文字列を復号します。
+    多重暗号化（最大3層）にも対応します。
     """
     if value is None:
         return None
@@ -100,10 +142,20 @@ def decrypt_value(value) -> str | None:
     if str_val == "":
         return ""
     try:
-        mf = get_multi_fernet()
-        return mf.decrypt(str_val.encode("utf-8")).decode("utf-8")
-    except (InvalidToken, Exception):
-        # Graceful fallback for legacy plaintext data
+        mf = get_decryption_multi_fernet()
+        cur = str_val.strip()
+        for _ in range(3):
+            if not _is_fernet_token(cur):
+                break
+            try:
+                nxt = mf.decrypt(cur.encode("utf-8")).decode("utf-8")
+            except InvalidToken:
+                break
+            if not nxt or nxt == cur:
+                break
+            cur = nxt
+        return cur
+    except Exception:
         return str_val
 
 
@@ -188,11 +240,13 @@ class EncryptedDate(TypeDecorator):
 
 def migrate_existing_staff_records(session):
     """
-    Scans the staffs table for any legacy plaintext records and encrypts them.
-    Safe to run repeatedly; skips already-encrypted records.
+    staffs テーブルをスキャンし、以下のレコードを現在の最優先キーで安全に暗号化・再暗号化する:
+    1. 未暗号化（平文）のまま残っているフィールド
+    2. 旧キーまたは多重暗号化されているフィールド（現在の最優先キー1層に自動ローテーション）
     """
     from sqlalchemy import text
     try:
+        primary_fernet = Fernet(_derive_fernet_key(_collect_env_keys()[0]))
         rows = session.execute(
             text(
                 "SELECT id, email, submission_date, last_name_kanji, first_name_kanji, "
@@ -201,20 +255,39 @@ def migrate_existing_staff_records(session):
             )
         ).fetchall()
 
+        col_names = [
+            "email", "submission_date", "last_name_kanji", "first_name_kanji",
+            "last_name_kana", "first_name_kana", "post_code", "address",
+            "tel_main", "tel_sub"
+        ]
+
         for row in rows:
             staff_id = row[0]
             updates = {}
-            col_names = [
-                "email", "submission_date", "last_name_kanji", "first_name_kanji",
-                "last_name_kana", "first_name_kana", "post_code", "address",
-                "tel_main", "tel_sub"
-            ]
             for i, col in enumerate(col_names, start=1):
                 val = row[i]
-                if val is not None:
-                    str_val = str(val).strip()
-                    if str_val and not (str_val.startswith("gAAAAA") and len(str_val) >= 90):
-                        updates[col] = encrypt_value(str_val)
+                if val is None:
+                    continue
+                str_val = str(val).strip()
+                if not str_val:
+                    continue
+
+                if _is_fernet_token(str_val):
+                    # 最優先キーで1回で復号でき、かつ中身が多重暗号化でなければそのまま
+                    try:
+                        once = primary_fernet.decrypt(str_val.encode("utf-8")).decode("utf-8")
+                        if not _is_fernet_token(once):
+                            continue
+                    except InvalidToken:
+                        pass
+
+                    # 旧キーまたは多重暗号化されている場合は復号して最優先キーで再暗号化
+                    plain = decrypt_value(str_val)
+                    if plain and not _is_fernet_token(plain):
+                        updates[col] = encrypt_value(plain)
+                else:
+                    # 平文レコードを暗号化
+                    updates[col] = encrypt_value(str_val)
 
             if updates:
                 set_clauses = [f"{k} = :{k}" for k in updates.keys()]
