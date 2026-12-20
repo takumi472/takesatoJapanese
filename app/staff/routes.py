@@ -57,12 +57,6 @@ def _upload_face_photo(file):
     if file and file.filename != "":
         if allowed_file(file.filename):
             try:
-                from app.storage import is_gcs_enabled, upload_file_to_gcs
-
-                if is_gcs_enabled():
-                    return upload_file_to_gcs(
-                        file, folder=CLOUDINARY_STAFF_FOLDER, is_image=True
-                    )
                 upload_result = cloudinary.uploader.upload(
                     file,
                     folder=CLOUDINARY_STAFF_FOLDER,
